@@ -1,6 +1,6 @@
 import { useState, useEffect, useMemo, useRef } from 'react';
 import {
-  Home, CreditCard, Store, TrendingUp, Sparkles, Plus, X, CheckCircle2,
+  Home, CreditCard, Store, TrendingUp, Sparkles, Plus, Download, X, CheckCircle2,
   Cloud, LogOut, LoaderCircle
 } from 'lucide-react';
 import { doc, onSnapshot, setDoc } from 'firebase/firestore';
@@ -41,8 +41,10 @@ const saveLocalState = ({ dados, ativos }) => {
   try {
     localStorage.setItem(LOCAL_DATA_KEY, JSON.stringify(dados));
     localStorage.setItem(LOCAL_ASSETS_KEY, JSON.stringify(ativos));
+    return true;
   } catch (error) {
     console.error('Não foi possível salvar os dados no armazenamento local.', error);
+    return false;
   }
 };
 
@@ -52,6 +54,10 @@ const INITIAL_DATA = {
   reservaPicPay: 10010.09,
   tesouroSaldo: 0,
   aporteMensalBase: 2123.5,
+  metasAlocacao: { tesouro: 60, fiis: 25, acoes: 15 },
+  nubankSaldo: 1100,
+  nubankDestino: 'folga',
+  mercadoPagoSaldo: 0,
   doceriaSaldo: 3908.53,
   doceriaTeto: 50000,
   fundoObra: 1200,
@@ -65,6 +71,7 @@ const INITIAL_DATA = {
     { id: 1, tipo: 'entrada', desc: 'Entradas da Doceria (Semana)', valor: 2850 },
     { id: 2, tipo: 'saida', desc: 'Insumos e Embalagens', valor: 980 },
   ],
+  movimentosCartoes: [],
   comprasParceladas: [],
 };
 
@@ -83,11 +90,32 @@ const dataIsoValida = (valor) => {
   return data.getUTCFullYear() === ano && data.getUTCMonth() === mes - 1 && data.getUTCDate() === dia;
 };
 
+const CATEGORIAS_CARTAO = [
+  'Mercado',
+  'Obra/Casa',
+  'Insumo Doceria',
+  'Contas Fixas',
+  'Lazer',
+  'Pessoal',
+  'Outros',
+];
+
 const normalizarDados = (dados) => {
   const dadosComPadrao = { ...INITIAL_DATA, ...(dados || {}) };
   const cartoes = Array.isArray(dadosComPadrao.cartoes) ? dadosComPadrao.cartoes : INITIAL_DATA.cartoes;
   const movimentos = Array.isArray(dadosComPadrao.movimentosDoceria) ? dadosComPadrao.movimentosDoceria : [];
   const hoje = dataAtualISO();
+  const metasAlocacao = {
+    ...INITIAL_DATA.metasAlocacao,
+    ...(dadosComPadrao.metasAlocacao || {}),
+  };
+  const metasValidas = ['tesouro', 'fiis', 'acoes'].every((chave) => (
+    Number.isFinite(Number(metasAlocacao[chave])) &&
+    Number(metasAlocacao[chave]) >= 0 &&
+    Number(metasAlocacao[chave]) <= 100
+  )) && Math.round(
+    (Number(metasAlocacao.tesouro) + Number(metasAlocacao.fiis) + Number(metasAlocacao.acoes)) * 100
+  ) === 10000;
 
   return {
     ...dadosComPadrao,
@@ -113,9 +141,45 @@ const normalizarDados = (dados) => {
         dataISO: dataIsoValida(movimentoSeguro.dataISO) ? movimentoSeguro.dataISO : hoje,
       };
     }),
-    comprasParceladas: Array.isArray(dadosComPadrao.comprasParceladas)
-      ? dadosComPadrao.comprasParceladas
+    movimentosCartoes: Array.isArray(dadosComPadrao.movimentosCartoes)
+      ? dadosComPadrao.movimentosCartoes.map((movimento) => {
+        const movimentoSeguro = movimento && typeof movimento === 'object' ? movimento : {};
+        return {
+          ...movimentoSeguro,
+          categoria: CATEGORIAS_CARTAO.includes(movimentoSeguro.categoria) ? movimentoSeguro.categoria : 'Outros',
+          dataISO: dataIsoValida(movimentoSeguro.dataISO) ? movimentoSeguro.dataISO : hoje,
+        };
+      })
       : [],
+    comprasParceladas: Array.isArray(dadosComPadrao.comprasParceladas)
+      ? dadosComPadrao.comprasParceladas.map((compra) => {
+        const compraSegura = compra && typeof compra === 'object' ? compra : {};
+        return {
+          ...compraSegura,
+          categoria: CATEGORIAS_CARTAO.includes(compraSegura.categoria) ? compraSegura.categoria : 'Outros',
+        };
+      })
+      : [],
+    metasAlocacao: metasValidas
+      ? {
+        tesouro: Number(metasAlocacao.tesouro),
+        fiis: Number(metasAlocacao.fiis),
+        acoes: Number(metasAlocacao.acoes),
+      }
+      : INITIAL_DATA.metasAlocacao,
+    nubankSaldo: dadosComPadrao.nubankSaldo !== null &&
+      dadosComPadrao.nubankSaldo !== '' &&
+      Number.isFinite(Number(dadosComPadrao.nubankSaldo))
+      ? Number(dadosComPadrao.nubankSaldo)
+      : INITIAL_DATA.nubankSaldo,
+    nubankDestino: ['folga', 'aportar'].includes(dadosComPadrao.nubankDestino)
+      ? dadosComPadrao.nubankDestino
+      : INITIAL_DATA.nubankDestino,
+    mercadoPagoSaldo: dadosComPadrao.mercadoPagoSaldo !== null &&
+      dadosComPadrao.mercadoPagoSaldo !== '' &&
+      Number.isFinite(Number(dadosComPadrao.mercadoPagoSaldo))
+      ? Number(dadosComPadrao.mercadoPagoSaldo)
+      : INITIAL_DATA.mercadoPagoSaldo,
   };
 };
 
@@ -149,9 +213,15 @@ export default function App() {
   const [hidratado, setHidratado] = useState(false);
   const [uidDadosCarregados, setUidDadosCarregados] = useState(null);
   const [firebaseConectado, setFirebaseConectado] = useState(false);
+  const [salvandoNuvem, setSalvandoNuvem] = useState(false);
   const [dados, setDados] = useState(INITIAL_DATA);
   const [ativos, setAtivos] = useState(INITIAL_ATIVOS);
+  const [aporteDoDia, setAporteDoDia] = useState(null);
+  const [modalBackup, setModalBackup] = useState(false);
+  const [erroBackup, setErroBackup] = useState('');
+  const backupInputRef = useRef(null);
   const estadoSincronizado = useRef(null);
+  const gravacoesPendentes = useRef(0);
 
   // Radar B3 & API Brapi
   const [brapiToken, setBrapiToken] = useState(() => localStorage.getItem('brapi_token_v1') || '');
@@ -178,6 +248,7 @@ export default function App() {
 
   // Formulários gerais
   const [valorInput, setValorInput] = useState('');
+  const [categoriaCartao, setCategoriaCartao] = useState('Outros');
   const [descInput, setDescInput] = useState('');
   const [tipoDoceria, setTipoDoceria] = useState('entrada');
   const [cartaoOrigemAcerto, setCartaoOrigemAcerto] = useState(1);
@@ -250,6 +321,63 @@ export default function App() {
       console.error('Não foi possível encerrar a sessão do Firebase.', error);
       setErroAuth('Não foi possível sair da conta. Tente novamente.');
     });
+  };
+
+  const exportarBackupJSON = () => {
+    const backup = new Blob([JSON.stringify({ dados, ativos }, null, 2)], {
+      type: 'application/json',
+    });
+    const url = window.URL.createObjectURL(backup);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = `financas-casal-backup-${dataAtualISO()}.json`;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    window.setTimeout(() => window.URL.revokeObjectURL(url), 1000);
+  };
+
+  const restaurarBackupJSON = async (event) => {
+    const arquivo = event.target.files?.[0];
+    event.target.value = '';
+    if (!arquivo) return;
+    setErroBackup('');
+
+    try {
+      const backup = JSON.parse(await arquivo.text());
+      if (
+        !backup ||
+        typeof backup !== 'object' ||
+        !backup.dados ||
+        typeof backup.dados !== 'object' ||
+        Array.isArray(backup.dados) ||
+        !Array.isArray(backup.ativos) ||
+        backup.ativos.some((ativo) => !ativo || typeof ativo.ticker !== 'string')
+      ) {
+        throw new Error('O arquivo não contém dados e ativos em um formato válido.');
+      }
+
+      if (!window.confirm('Restaurar este backup substituirá os dados atuais do casal. Deseja continuar?')) return;
+      const estado = {
+        dados: normalizarDados(backup.dados),
+        ativos: backup.ativos,
+      };
+      const localSalvo = saveLocalState(estado);
+      setDados(estado.dados);
+      setAtivos(estado.ativos);
+      estadoSincronizado.current = null;
+      if (localSalvo) {
+        setErroBackup('');
+        setModalBackup(false);
+      } else {
+        setErroBackup('Backup aplicado; não foi possível salvar a cópia local. A sincronização com a nuvem será tentada.');
+      }
+    } catch (error) {
+      console.error('Não foi possível restaurar o backup JSON.', error);
+      setErroBackup(error instanceof SyntaxError
+        ? 'Arquivo JSON inválido.'
+        : error.message || 'Não foi possível restaurar este backup.');
+    }
   };
 
   // Carregamento inicial e sincronização em tempo real com fallback local.
@@ -332,10 +460,21 @@ export default function App() {
     saveLocalState(estado);
     if (!firebaseConectado) return;
 
-    setDoc(doc(db, 'casal', 'financas_principais'), estado).catch((error) => {
-      console.error('Não foi possível salvar no Firestore; os dados locais foram mantidos.', error);
-      setFirebaseConectado(false);
-    });
+    gravacoesPendentes.current += 1;
+    const timerIndicador = window.setTimeout(() => {
+      if (gravacoesPendentes.current > 0) setSalvandoNuvem(true);
+    }, 0);
+    setDoc(doc(db, 'casal', 'financas_principais'), estado)
+      .then(() => setFirebaseConectado(true))
+      .catch((error) => {
+        console.error('Não foi possível salvar no Firestore; os dados locais foram mantidos.', error);
+        setFirebaseConectado(false);
+      })
+      .finally(() => {
+        window.clearTimeout(timerIndicador);
+        gravacoesPendentes.current = Math.max(0, gravacoesPendentes.current - 1);
+        if (gravacoesPendentes.current === 0) setSalvandoNuvem(false);
+      });
   }, [dados, ativos, hidratado, firebaseConectado, usuarioAutorizado, usuarioUid, uidDadosCarregados]);
 
   // Busca cotações ao vivo na Brapi.dev
@@ -549,37 +688,42 @@ export default function App() {
   }, [patrimonioPessoal, aporteSimulador, prazoSimulador, taxaReal, tipoMeta, valorMeta]);
 
   const alocacaoData = [
-    { name: 'Tesouro Renda+', value: 60, valorMes: Math.round(dados.aporteMensalBase * 0.6), color: '#10B981' },
-    { name: 'FIIs (VGIR/MXRF/GARE)', value: 25, valorMes: Math.round(dados.aporteMensalBase * 0.25), color: '#34D399' },
-    { name: 'Ações Perenes', value: 15, valorMes: Math.round(dados.aporteMensalBase * 0.15), color: '#EAB308' },
+    { name: 'Tesouro Renda+', value: Number(dados.metasAlocacao?.tesouro ?? 60), valorMes: Math.round(dados.aporteMensalBase * Number(dados.metasAlocacao?.tesouro ?? 60) / 100), color: '#10B981' },
+    { name: 'FIIs (VGIR/MXRF/GARE)', value: Number(dados.metasAlocacao?.fiis ?? 25), valorMes: Math.round(dados.aporteMensalBase * Number(dados.metasAlocacao?.fiis ?? 25) / 100), color: '#34D399' },
+    { name: 'Ações Perenes', value: Number(dados.metasAlocacao?.acoes ?? 15), valorMes: Math.round(dados.aporteMensalBase * Number(dados.metasAlocacao?.acoes ?? 15) / 100), color: '#EAB308' },
   ];
 
   const rebalanceamento = useMemo(() => {
+    const metas = {
+      tesouro: Number(dados.metasAlocacao?.tesouro ?? 60),
+      fiis: Number(dados.metasAlocacao?.fiis ?? 25),
+      acoes: Number(dados.metasAlocacao?.acoes ?? 15),
+    };
     const classes = [
       {
-        id: 'rendaFixa',
-        nome: 'Reserva / Renda Fixa',
-        metaPercentual: 60,
-        valorAtual: (Number(dados.reservaPicPay) || 0) + (Number(dados.tesouroSaldo) || 0),
+        id: 'tesouro',
+        nome: 'Tesouro / Renda Fixa',
+        metaPercentual: metas.tesouro,
+        valorAtual: Number(dados.tesouroSaldo) || 0,
         cor: '#10B981',
       },
       {
         id: 'fiis',
         nome: 'FIIs',
-        metaPercentual: 25,
+        metaPercentual: metas.fiis,
         valorAtual: fiisValorMercado,
         cor: '#34D399',
       },
       {
         id: 'acoes',
         nome: 'Ações Perenes',
-        metaPercentual: 15,
+        metaPercentual: metas.acoes,
         valorAtual: acoesValorMercado,
         cor: '#EAB308',
       },
     ];
     const totalAtual = classes.reduce((total, classe) => total + classe.valorAtual, 0);
-    const aporteMensal = Math.max(0, Number(dados.aporteMensalBase) || 0);
+    const aporteMensal = Math.max(0, Number(aporteDoDia ?? dados.aporteMensalBase) || 0);
     const totalProjetado = totalAtual + aporteMensal;
     const deficits = classes.map((classe) => Math.max(
       0,
@@ -598,20 +742,22 @@ export default function App() {
 
     return {
       aporteMensal,
+      metas,
       classes: classes.map((classe, index) => ({
         ...classe,
         percentualAtual: totalAtual > 0 ? (classe.valorAtual / totalAtual) * 100 : 0,
         aporteSugerido: (alocacoesCentavos[index] || 0) / 100,
       })),
       melhoresOportunidades: {
-        fiis: ativosAnalisados.find((ativo) => ativo.tipo === 'fiis') || null,
-        acoes: ativosAnalisados.find((ativo) => ativo.tipo === 'acoes') || null,
+        fiis: ativosAnalisados.filter((ativo) => ativo.tipo === 'fiis'),
+        acoes: ativosAnalisados.filter((ativo) => ativo.tipo === 'acoes'),
       },
     };
   }, [
+    aporteDoDia,
     dados.aporteMensalBase,
-    dados.reservaPicPay,
     dados.tesouroSaldo,
+    dados.metasAlocacao,
     fiisValorMercado,
     acoesValorMercado,
     ativosAnalisados,
@@ -660,15 +806,89 @@ export default function App() {
     }
   };
 
+  const salvarAportePadrao = (valor) => {
+    const aporte = Number(valor);
+    if (!Number.isFinite(aporte) || aporte < 0) return false;
+    setAporteDoDia(aporte);
+    setDados((prev) => ({ ...prev, aporteMensalBase: aporte }));
+    return true;
+  };
+
+  const salvarMetasAlocacao = (metas) => {
+    const valores = ['tesouro', 'fiis', 'acoes'].map((classe) => Number(metas?.[classe]));
+    if (
+      valores.some((valor) => !Number.isFinite(valor) || valor < 0 || valor > 100) ||
+      Math.round(valores.reduce((total, valor) => total + valor, 0) * 100) !== 10000
+    ) return false;
+    setDados((prev) => ({
+      ...prev,
+      metasAlocacao: {
+        tesouro: valores[0],
+        fiis: valores[1],
+        acoes: valores[2],
+      },
+    }));
+    return true;
+  };
+
+  const registrarComprasRebalanceamento = (plano) => {
+    const compras = (Array.isArray(plano?.compras) ? plano.compras : [])
+      .filter((compra) => (
+        Number.isInteger(Number(compra.quantidade)) &&
+        Number(compra.quantidade) > 0 &&
+        Number(compra.preco) > 0 &&
+        ativos.some((ativo) => ativo.ticker === compra.ticker)
+      ));
+    const troco = (Array.isArray(plano?.compras) ? plano.compras : [])
+      .reduce((total, compra) => total + Math.max(0, Number(compra.troco) || 0), 0);
+    const valorTesouro = Math.max(0, Number(plano?.tesouro) || 0) + troco;
+
+    if (valorTesouro > 0) {
+      setDados((prev) => ({
+        ...prev,
+        tesouroSaldo: (Number(prev.tesouroSaldo) || 0) + valorTesouro,
+      }));
+    }
+
+    if (compras.length > 0) {
+      setAtivos((prev) => prev.map((ativo) => {
+        const compra = compras.find((item) => item.ticker === ativo.ticker);
+        if (!compra) return ativo;
+        const cotasAtuais = Number(ativo.cotas) || 0;
+        const pmAtual = Number(ativo.pm) || 0;
+        const novasCotas = cotasAtuais + Number(compra.quantidade);
+        const novoPM = (
+          cotasAtuais * pmAtual + Number(compra.quantidade) * Number(compra.preco)
+        ) / novasCotas;
+        return {
+          ...ativo,
+          cotas: novasCotas,
+          pm: Number(novoPM.toFixed(2)),
+        };
+      }));
+    }
+  };
+
   const lancarGastoCartao = (e) => {
     e.preventDefault();
     const v = parseFloat(valorInput.replace(',', '.'));
     if (!v || v <= 0) return;
+    const lancamento = {
+      id: Date.now(),
+      cartaoId: modalCartao.id,
+      descricao: String(descInput || '').trim() || 'Gasto no cartão',
+      valor: v,
+      categoria: CATEGORIAS_CARTAO.includes(categoriaCartao) ? categoriaCartao : 'Outros',
+      dataISO: dataAtualISO(),
+    };
     setDados((prev) => ({
       ...prev,
       cartoes: prev.cartoes.map((c) => (c.id === modalCartao.id ? { ...c, gasto: c.gasto + v } : c)),
+      movimentosCartoes: [...(prev.movimentosCartoes || []), lancamento],
     }));
     setValorInput('');
+    setDescInput('');
+    setCategoriaCartao('Outros');
     setModalCartao(null);
   };
 
@@ -704,9 +924,39 @@ export default function App() {
       ...prev,
       comprasParceladas: [
         ...(prev.comprasParceladas || []),
-        { id: Date.now(), descricao, cartaoId, valorParcela, parcelaAtual, totalParcelas },
+        {
+          id: Date.now(),
+          descricao,
+          cartaoId,
+          valorParcela,
+          parcelaAtual,
+          totalParcelas,
+          categoria: CATEGORIAS_CARTAO.includes(compra.categoria) ? compra.categoria : 'Outros',
+          dataISO: dataAtualISO(),
+        },
       ],
     }));
+  };
+
+  const atualizarSaldoConta = (campo, valor) => {
+    const saldo = Number(valor);
+    if (!Number.isFinite(saldo) || saldo < 0) return;
+    setDados((prev) => ({ ...prev, [campo]: saldo }));
+  };
+
+  const atualizarDestinoNubank = (destino) => {
+    if (!['folga', 'aportar'].includes(destino)) return;
+    setDados((prev) => ({ ...prev, nubankDestino: destino }));
+  };
+
+  const transferirExcedenteReserva = () => {
+    const saldo = Number(dados.reservaPicPay) || 0;
+    const excedente = Math.max(0, saldo - 10000);
+    if (excedente <= 0) return;
+    const aporteAtual = Number(aporteDoDia ?? dados.aporteMensalBase) || 0;
+    setDados((prev) => ({ ...prev, reservaPicPay: 10000 }));
+    setAporteDoDia(aporteAtual + excedente);
+    setAba('investir');
   };
 
   const avancarParcela = (compraId) => {
@@ -847,7 +1097,7 @@ export default function App() {
             MJ
           </div>
           <div>
-            <h1 className="text-base font-bold text-white leading-tight">Márcio & Joelia</h1>
+            <h1 className="text-base font-bold text-white leading-tight">Márcio & Joélia</h1>
             <p className="text-xs text-slate-400">Banco de Negócios & Finanças</p>
           </div>
         </div>
@@ -892,14 +1142,29 @@ export default function App() {
               MJ
             </div>
             <div>
-              <h1 className="text-base font-semibold text-white">Márcio & Joelia</h1>
+              <h1 className="text-base font-semibold text-white">Márcio & Joélia</h1>
               <p className="text-xs text-slate-400">{abaAtual?.titulo}</p>
             </div>
           </div>
           <div className="flex items-center gap-2">
-            <span className={`text-[11px] px-2.5 py-1 rounded-full border font-medium ${firebaseConectado ? 'bg-emerald-500/15 text-emerald-400 border-emerald-500/30' : 'bg-amber-500/10 text-amber-300 border-amber-500/30'}`}>
-              {firebaseConectado ? 'Nuvem OK' : 'Offline'}
+            <span className={`text-[11px] px-2.5 py-1 rounded-full border font-medium ${
+              salvandoNuvem
+                ? 'bg-amber-500/10 text-amber-300 border-amber-500/30'
+                : firebaseConectado
+                  ? 'bg-emerald-500/15 text-emerald-400 border-emerald-500/30'
+                  : 'bg-slate-800 text-slate-400 border-slate-700'
+            }`}>
+              {salvandoNuvem ? 'Salvando...' : firebaseConectado ? 'Nuvem OK' : 'Offline'}
             </span>
+            <button
+              onClick={() => setModalBackup(true)}
+              title="Backup JSON"
+              aria-label="Abrir Backup JSON"
+              className="flex items-center gap-1 rounded-lg p-2 text-slate-400 transition hover:bg-slate-800 hover:text-white"
+            >
+              <Download className="h-4 w-4" />
+              <span className="text-[10px]">Backup</span>
+            </button>
             <button
               onClick={encerrarSessao}
               aria-label="Sair da conta"
@@ -921,6 +1186,15 @@ export default function App() {
             </p>
           </div>
           <div className="flex items-center gap-3">
+            <span className={`text-xs px-3 py-2 rounded-xl border font-medium ${
+              salvandoNuvem
+                ? 'bg-amber-500/10 text-amber-300 border-amber-500/30'
+                : firebaseConectado
+                  ? 'bg-emerald-500/15 text-emerald-400 border-emerald-500/30'
+                  : 'bg-slate-800 text-slate-400 border-slate-700'
+            }`}>
+              {salvandoNuvem ? 'Salvando...' : firebaseConectado ? 'Nuvem OK' : 'Offline'}
+            </span>
             <button
               onClick={() => setAba('radar')}
               className="px-4 py-2 rounded-xl bg-amber-500/15 hover:bg-amber-500/25 border border-amber-500/30 text-amber-300 text-xs font-semibold flex items-center gap-2 transition cursor-pointer"
@@ -932,6 +1206,12 @@ export default function App() {
               className="px-4 py-2 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 text-xs font-bold flex items-center gap-2 transition cursor-pointer"
             >
               <Plus className="w-4 h-4" /> Atribuir
+            </button>
+            <button
+              onClick={() => setModalBackup(true)}
+              className="flex items-center gap-1.5 rounded-xl border border-slate-700 px-3 py-2 text-xs font-semibold text-slate-300 transition hover:border-emerald-500/50 hover:text-white"
+            >
+              <Download className="h-4 w-4" /> Backup JSON
             </button>
             <button
               onClick={encerrarSessao}
@@ -946,10 +1226,14 @@ export default function App() {
         <main className="flex-1 p-5 lg:p-8 pb-32 lg:pb-10 max-w-7xl w-full mx-auto space-y-6">
           {aba === 'inicio' && (
             <InicioTab
+              key={`${uidDadosCarregados}:${dados.nubankSaldo}:${dados.mercadoPagoSaldo}`}
               dados={dados}
               gastoCasaTotal={gastoCasaTotal}
               ativosAnalisados={ativosAnalisados}
               onAbrirAba={setAba}
+              onAtualizarSaldoConta={atualizarSaldoConta}
+              onAtualizarDestinoNubank={atualizarDestinoNubank}
+              onTransferirExcedente={transferirExcedenteReserva}
             />
           )}
 
@@ -963,6 +1247,7 @@ export default function App() {
               onAdicionarCompraParcelada={adicionarCompraParcelada}
               onAvancarParcela={avancarParcela}
               onRemoverCompraParcelada={removerCompraParcelada}
+              categorias={CATEGORIAS_CARTAO}
             />
           )}
 
@@ -978,6 +1263,7 @@ export default function App() {
           {/* ABA 4: RENDA FUTURA + SIMULADOR */}
           {aba === 'investir' && (
             <InvestirTab
+              key={`${uidDadosCarregados}:${dados.aporteMensalBase}:${dados.metasAlocacao.tesouro}:${dados.metasAlocacao.fiis}:${dados.metasAlocacao.acoes}`}
               data={{
                 dados,
                 patrimonioPessoal,
@@ -990,6 +1276,7 @@ export default function App() {
                 tipoMeta,
                 valorMeta,
                 rebalanceamento,
+                ativosAnalisados,
               }}
               actions={{
                 onAbrirAporte: abrirModalAporteGeral,
@@ -997,6 +1284,10 @@ export default function App() {
                 setPrazoSimulador,
                 setTipoMeta,
                 setValorMeta,
+                onAporteDiaChange: setAporteDoDia,
+                onSalvarAportePadrao: salvarAportePadrao,
+                onSalvarMetasAlocacao: salvarMetasAlocacao,
+                onRegistrarCompras: registrarComprasRebalanceamento,
               }}
             />
           )}
@@ -1181,6 +1472,22 @@ export default function App() {
               value={valorInput} onChange={(e) => setValorInput(e.target.value)}
               className="w-full bg-slate-950 border border-slate-700 rounded-xl px-4 py-3 text-white outline-none focus:border-emerald-500"
             />
+            <input
+              type="text"
+              maxLength="80"
+              placeholder="Descrição (opcional)"
+              value={descInput}
+              onChange={(e) => setDescInput(e.target.value)}
+              className="w-full bg-slate-950 border border-slate-700 rounded-xl px-4 py-3 text-white outline-none focus:border-emerald-500"
+            />
+            <select
+              value={categoriaCartao}
+              onChange={(e) => setCategoriaCartao(e.target.value)}
+              aria-label="Categoria do gasto"
+              className="w-full bg-slate-950 border border-slate-700 rounded-xl px-3 py-3 text-sm text-white"
+            >
+              {CATEGORIAS_CARTAO.map((categoria) => <option key={categoria}>{categoria}</option>)}
+            </select>
             <button type="submit" className="w-full py-3 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold cursor-pointer">
               Adicionar Gasto
             </button>
@@ -1241,6 +1548,44 @@ export default function App() {
               Salvar no Cofrinho
             </button>
           </form>
+        </div>
+      )}
+
+      <input
+        ref={backupInputRef}
+        type="file"
+        accept="application/json,.json"
+        className="hidden"
+        onChange={restaurarBackupJSON}
+      />
+      {modalBackup && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4">
+          <div className="w-full max-w-sm space-y-4 rounded-2xl border border-slate-700 bg-slate-900 p-6">
+            <div className="flex items-center justify-between">
+              <h3 className="font-bold text-white">Backup das Finanças</h3>
+              <button type="button" onClick={() => { setModalBackup(false); setErroBackup(''); }} aria-label="Fechar backup">
+                <X className="h-5 w-5 text-slate-400" />
+              </button>
+            </div>
+            <p className="text-xs text-slate-400">
+              O arquivo inclui os dados do casal e as posições do Radar B3.
+            </p>
+            {erroBackup && <p role="alert" className="rounded-lg bg-rose-500/10 p-3 text-xs text-rose-300">{erroBackup}</p>}
+            <button
+              type="button"
+              onClick={exportarBackupJSON}
+              className="w-full rounded-xl bg-emerald-500 px-4 py-3 text-sm font-bold text-slate-950 transition hover:bg-emerald-400"
+            >
+              Exportar Backup (.json)
+            </button>
+            <button
+              type="button"
+              onClick={() => backupInputRef.current?.click()}
+              className="w-full rounded-xl border border-slate-700 px-4 py-3 text-sm font-semibold text-slate-200 transition hover:border-emerald-500/50"
+            >
+              Restaurar Backup (.json)
+            </button>
+          </div>
         </div>
       )}
     </div>

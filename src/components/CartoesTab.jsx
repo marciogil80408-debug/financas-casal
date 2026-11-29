@@ -2,6 +2,11 @@ import { useState } from 'react';
 import { ArrowRightLeft, Check, Plus, RotateCcw, Trash2 } from 'lucide-react';
 import { formatBRL } from '../utils/simulacao';
 
+const MES_ATUAL = (() => {
+  const hoje = new Date();
+  return `${hoje.getFullYear()}-${String(hoje.getMonth() + 1).padStart(2, '0')}`;
+})();
+
 const titularDoCartao = (cartao) => {
   const nome = `${cartao.nome || ''} ${cartao.tag || ''}`
     .normalize('NFD')
@@ -21,6 +26,7 @@ export default function CartoesTab({
   onAdicionarCompraParcelada,
   onAvancarParcela,
   onRemoverCompraParcelada,
+  categorias,
 }) {
   const [filtroTitular, setFiltroTitular] = useState('todos');
   const [descricao, setDescricao] = useState('');
@@ -28,8 +34,10 @@ export default function CartoesTab({
   const [valorParcela, setValorParcela] = useState('');
   const [parcelaAtual, setParcelaAtual] = useState('1');
   const [totalParcelas, setTotalParcelas] = useState('2');
+  const [categoriaCompra, setCategoriaCompra] = useState('Outros');
   const cartoes = Array.isArray(dados.cartoes) ? dados.cartoes : [];
   const comprasParceladas = Array.isArray(dados.comprasParceladas) ? dados.comprasParceladas : [];
+  const mesAtual = MES_ATUAL;
   const cartoesFiltrados = cartoes.filter((cartao) => (
     filtroTitular === 'todos' || titularDoCartao(cartao) === filtroTitular
   ));
@@ -38,14 +46,27 @@ export default function CartoesTab({
       ? total + (Number(compra.valorParcela) || 0)
       : total
   ), 0);
+  const gastosPorCategoria = categorias.map((categoria) => {
+    const lancamentos = (dados.movimentosCartoes || [])
+      .filter((movimento) => movimento.categoria === categoria && movimento.dataISO?.startsWith(`${mesAtual}-`))
+      .reduce((total, movimento) => total + (Number(movimento.valor) || 0), 0);
+    const parcelas = comprasParceladas
+      .filter((compra) => compra.categoria === categoria &&
+        Number(compra.parcelaAtual) <= Number(compra.totalParcelas))
+      .reduce((total, compra) => total + (Number(compra.valorParcela) || 0), 0);
+    return { categoria, total: lancamentos + parcelas };
+  });
 
   const salvarCompraParcelada = (event) => {
     event.preventDefault();
-    onAdicionarCompraParcelada({ descricao, cartaoId, valorParcela, parcelaAtual, totalParcelas });
+    onAdicionarCompraParcelada({
+      descricao, cartaoId, valorParcela, parcelaAtual, totalParcelas, categoria: categoriaCompra,
+    });
     setDescricao('');
     setValorParcela('');
     setParcelaAtual('1');
     setTotalParcelas('2');
+    setCategoriaCompra('Outros');
   };
 
   return (
@@ -165,6 +186,23 @@ export default function CartoesTab({
         })}
       </div>
 
+      <section className="rounded-2xl border border-slate-800 bg-slate-900/80 p-5">
+        <div className="mb-3">
+          <h3 className="text-sm font-bold text-white">Gastos por categoria neste mês</h3>
+          <p className="mt-1 text-[10px] text-slate-500">
+            Soma dos lançamentos categorizados e parcelas ativas; gastos antigos sem detalhamento não são reclassificados.
+          </p>
+        </div>
+        <div className="grid grid-cols-2 gap-2 sm:grid-cols-4 lg:grid-cols-7">
+          {gastosPorCategoria.map(({ categoria, total }) => (
+            <div key={categoria} className="rounded-xl border border-slate-800 bg-slate-950/60 p-3">
+              <p className="truncate text-[10px] text-slate-400">{categoria}</p>
+              <p className="mt-1 text-sm font-bold text-white">{formatBRL(total)}</p>
+            </div>
+          ))}
+        </div>
+      </section>
+
       <section className="space-y-5 rounded-2xl border border-slate-800 bg-slate-900/80 p-5 sm:p-6">
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div>
@@ -177,7 +215,7 @@ export default function CartoesTab({
           </div>
         </div>
 
-        <form onSubmit={salvarCompraParcelada} className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-6">
+        <form onSubmit={salvarCompraParcelada} className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-7">
           <input
             type="text"
             required
@@ -196,6 +234,15 @@ export default function CartoesTab({
             className="rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white"
           >
             {cartoes.map((cartao) => <option key={cartao.id} value={cartao.id}>{cartao.nome}</option>)}
+          </select>
+          <select
+            required
+            value={categoriaCompra}
+            onChange={(event) => setCategoriaCompra(event.target.value)}
+            aria-label="Categoria da compra parcelada"
+            className="rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white"
+          >
+            {categorias.map((categoria) => <option key={categoria}>{categoria}</option>)}
           </select>
           <input
             type="number"
@@ -254,7 +301,7 @@ export default function CartoesTab({
                   <div className="min-w-0 flex-1">
                     <p className="truncate text-sm font-semibold text-white">{compra.descricao}</p>
                     <p className="mt-0.5 text-xs text-slate-400">
-                      {cartao?.nome || 'Cartão'} · Parcela {compra.parcelaAtual}/{compra.totalParcelas}
+                      {cartao?.nome || 'Cartão'} · {compra.categoria || 'Outros'} · Parcela {compra.parcelaAtual}/{compra.totalParcelas}
                     </p>
                   </div>
                   <p className="text-sm font-bold text-amber-300">{formatBRL(Number(compra.valorParcela) || 0)}/mês</p>

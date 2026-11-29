@@ -10,6 +10,13 @@ const mesAtualISO = () => {
 export default function DoceriaTab({ dados, onAbrirLancamento, onRemoverMovimento, onRetirada }) {
   const [mesSelecionado, setMesSelecionado] = useState(mesAtualISO);
   const [valorRetirada, setValorRetirada] = useState('');
+  const [produto, setProduto] = useState('');
+  const [custoIngredientes, setCustoIngredientes] = useState('');
+  const [custoEmbalagens, setCustoEmbalagens] = useState('');
+  const [custosFixos, setCustosFixos] = useState('');
+  const [quantidadeUnidades, setQuantidadeUnidades] = useState('1');
+  const [margemDesejada, setMargemDesejada] = useState('40');
+  const [percentualReinvestir, setPercentualReinvestir] = useState('50');
   const movimentos = Array.isArray(dados.movimentosDoceria) ? dados.movimentosDoceria : [];
   const movimentosDoMes = movimentos.filter(
     (movimento) => movimento.dataISO?.startsWith(`${mesSelecionado}-`)
@@ -24,6 +31,16 @@ export default function DoceriaTab({ dados, onAbrirLancamento, onRemoverMoviment
   const margem = faturamento > 0 ? (lucroLiquido / faturamento) * 100 : 0;
   const saldoDoceria = Number(dados.doceriaSaldo) || 0;
   const retiradaNumerica = Number(valorRetirada);
+  const custoTotal = Math.max(0, Number(custoIngredientes) || 0) +
+    Math.max(0, Number(custoEmbalagens) || 0) + Math.max(0, Number(custosFixos) || 0);
+  const unidades = Math.max(0, Math.floor(Number(quantidadeUnidades) || 0));
+  const margemNumerica = Math.min(99, Math.max(0, Number(margemDesejada) || 0));
+  const custoPorUnidade = unidades > 0 ? custoTotal / unidades : 0;
+  const precoVendaSugerido = margemNumerica < 100
+    ? custoPorUnidade / (1 - margemNumerica / 100)
+    : 0;
+  const lucroTotalPrecificador = Math.max(0, (precoVendaSugerido * unidades) - custoTotal);
+  const percentualReinvestirNumerico = Math.min(100, Math.max(0, Number(percentualReinvestir) || 0));
 
   const confirmarRetirada = (event) => {
     event.preventDefault();
@@ -107,6 +124,92 @@ export default function DoceriaTab({ dados, onAbrirLancamento, onRemoverMoviment
             Registrar retirada
           </button>
         </form>
+
+        <details className="group rounded-2xl border border-slate-800 bg-slate-900/80">
+          <summary className="cursor-pointer list-none p-5">
+            <span className="text-sm font-bold text-white">Precificador de Receita / Encomenda</span>
+            <span className="mt-1 block text-xs text-slate-400">Estime preço, lucro e divisão do resultado.</span>
+          </summary>
+          <div className="space-y-4 border-t border-slate-800 p-5">
+            <label className="block text-xs text-slate-400">
+              Produto / encomenda
+              <input
+                type="text"
+                maxLength="80"
+                value={produto}
+                onChange={(event) => setProduto(event.target.value)}
+                placeholder="Ex.: caixa de brigadeiros"
+                className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white"
+              />
+            </label>
+            <div className="grid grid-cols-2 gap-3">
+              {[
+                ['Ingredientes', custoIngredientes, setCustoIngredientes],
+                ['Embalagens', custoEmbalagens, setCustoEmbalagens],
+                ['Gás / energia / fixos', custosFixos, setCustosFixos],
+                ['Unidades', quantidadeUnidades, setQuantidadeUnidades],
+              ].map(([label, valor, setter]) => (
+                <label key={label} className="text-[11px] text-slate-400">
+                  {label}
+                  <input
+                    type="number"
+                    min={label === 'Unidades' ? '1' : '0'}
+                    step={label === 'Unidades' ? '1' : '0.01'}
+                    value={valor}
+                    onChange={(event) => setter(event.target.value)}
+                    className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-950 px-2 py-2 text-sm text-white"
+                  />
+                </label>
+              ))}
+              <label className="text-[11px] text-slate-400">
+                Margem desejada (%)
+                <input
+                  type="number"
+                  min="0"
+                  max="99"
+                  step="0.1"
+                  value={margemDesejada}
+                  onChange={(event) => setMargemDesejada(event.target.value)}
+                  className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-950 px-2 py-2 text-sm text-white"
+                />
+              </label>
+              <label className="text-[11px] text-slate-400">
+                Reinvestir (%)
+                <input
+                  type="number"
+                  min="0"
+                  max="100"
+                  step="1"
+                  value={percentualReinvestir}
+                  onChange={(event) => setPercentualReinvestir(event.target.value)}
+                  className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-950 px-2 py-2 text-sm text-white"
+                />
+              </label>
+            </div>
+            <div className="grid grid-cols-2 gap-2 text-xs">
+              <div className="rounded-lg bg-slate-950/70 p-3">
+                <p className="text-slate-500">Custo Total{produto ? ` · ${produto}` : ''}</p>
+                <p className="mt-1 font-bold text-white">{formatBRL(custoTotal)}</p>
+              </div>
+              <div className="rounded-lg bg-slate-950/70 p-3">
+                <p className="text-slate-500">Custo por Unidade</p>
+                <p className="mt-1 font-bold text-white">{formatBRL(custoPorUnidade)}</p>
+              </div>
+              <div className="rounded-lg bg-emerald-500/10 p-3">
+                <p className="text-emerald-200">Preço de Venda Sugerido / unidade</p>
+                <p className="mt-1 font-bold text-emerald-300">{formatBRL(precoVendaSugerido)}</p>
+              </div>
+              <div className="rounded-lg bg-sky-500/10 p-3">
+                <p className="text-sky-200">Lucro Líquido Total estimado</p>
+                <p className="mt-1 font-bold text-sky-300">{formatBRL(lucroTotalPrecificador)}</p>
+              </div>
+            </div>
+            <div className="flex flex-wrap justify-between gap-2 rounded-lg border border-amber-500/20 bg-amber-500/5 p-3 text-xs">
+              <span className="text-slate-300">Reinvestir no Cofrinho JM: {formatBRL(lucroTotalPrecificador * percentualReinvestirNumerico / 100)}</span>
+              <span className="text-amber-200">Pró-labore do Casal: {formatBRL(lucroTotalPrecificador * (100 - percentualReinvestirNumerico) / 100)}</span>
+            </div>
+          </div>
+        </details>
       </div>
 
       <div className="space-y-6 lg:col-span-2">

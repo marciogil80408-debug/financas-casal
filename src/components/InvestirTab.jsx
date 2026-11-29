@@ -1,4 +1,5 @@
-import { Plus, Sliders, Sparkles, Target } from 'lucide-react';
+import { useState } from 'react';
+import { Plus, Save, ShoppingCart, Sliders, Sparkles, Target } from 'lucide-react';
 import {
   Area, AreaChart, Cell, CartesianGrid, Legend, Pie, PieChart,
   ResponsiveContainer, Tooltip, XAxis, YAxis
@@ -112,6 +113,7 @@ export default function InvestirTab({ data, actions }) {
     tipoMeta,
     valorMeta,
     rebalanceamento,
+    ativosAnalisados,
   } = data;
   const {
     onAbrirAporte,
@@ -119,13 +121,123 @@ export default function InvestirTab({ data, actions }) {
     setPrazoSimulador,
     setTipoMeta,
     setValorMeta,
+    onAporteDiaChange,
+    onSalvarAportePadrao,
+    onSalvarMetasAlocacao,
+    onRegistrarCompras,
   } = actions;
+  const [aporteDiaInput, setAporteDiaInput] = useState(String(rebalanceamento.aporteMensal));
+  const [modoRebalanceamento, setModoRebalanceamento] = useState('equilibrar');
+  const [mensagemRegistro, setMensagemRegistro] = useState('');
+  const [metasDraft, setMetasDraft] = useState(rebalanceamento.metas);
+  const [erroMetas, setErroMetas] = useState('');
+  const [ativosSelecionados, setAtivosSelecionados] = useState(() => new Set([
+    rebalanceamento.melhoresOportunidades.fiis[0]?.ticker,
+    rebalanceamento.melhoresOportunidades.acoes[0]?.ticker,
+  ].filter(Boolean)));
   const forcaDosJuros = simulacao.patrimonioFinal > 0
     ? simulacao.jurosAcumulados / simulacao.patrimonioFinal
     : 0;
   const formatarPercentual = (valor) => (
     `${new Intl.NumberFormat('pt-BR', { maximumFractionDigits: 1 }).format(valor)}%`
   );
+  const aporteDiaNumerico = Number(aporteDiaInput.replace(',', '.'));
+  const aporteDiaValido = Number.isFinite(aporteDiaNumerico) && aporteDiaNumerico >= 0;
+  const classesRebalanceadas = (() => {
+    if (modoRebalanceamento !== 'proporcaoFixa') return rebalanceamento.classes;
+    const totalCentavos = Math.round(rebalanceamento.aporteMensal * 100);
+    const valoresCentavos = rebalanceamento.classes.map((classe) => (
+      Math.round(totalCentavos * classe.metaPercentual / 100)
+    ));
+    const ultimoIndice = rebalanceamento.classes.length - 1;
+    valoresCentavos[ultimoIndice] += totalCentavos - valoresCentavos.reduce((total, valor) => total + valor, 0);
+    return rebalanceamento.classes.map((classe, index) => ({
+      ...classe,
+      aporteSugerido: valoresCentavos[index] / 100,
+    }));
+  })();
+  const classesPorId = Object.fromEntries(classesRebalanceadas.map((classe) => [classe.id, classe]));
+  const comprasSugeridas = ['fiis', 'acoes'].flatMap((classeId) => {
+    const selecionados = ativosAnalisados.filter(
+      (ativo) => ativo.tipo === classeId && ativosSelecionados.has(ativo.ticker)
+    );
+    if (!selecionados.length) return [];
+    const valorPorAtivo = (classesPorId[classeId]?.aporteSugerido || 0) / selecionados.length;
+    return selecionados.map((ativo) => {
+      const preco = Number(ativo.preco) || 0;
+      const quantidade = preco > 0 ? Math.floor(valorPorAtivo / preco) : 0;
+      const subtotal = quantidade * preco;
+      return {
+        id: ativo.ticker,
+        classeId,
+        ativo,
+        preco,
+        quantidade,
+        subtotal,
+        troco: Math.max(0, Number((valorPorAtivo - subtotal).toFixed(2))),
+      };
+    });
+  });
+  const valorSemAtivoSelecionado = ['fiis', 'acoes'].reduce((total, classeId) => (
+    total + (!ativosAnalisados.some(
+      (ativo) => ativo.tipo === classeId && ativosSelecionados.has(ativo.ticker)
+    ) ? classesPorId[classeId]?.aporteSugerido || 0 : 0)
+  ), 0);
+  const tesouroParaRegistro = (classesPorId.tesouro?.aporteSugerido || 0) + valorSemAtivoSelecionado;
+
+  const alterarAporteDia = (valor) => {
+    setAporteDiaInput(valor);
+    const numero = Number(valor.replace(',', '.'));
+    if (valor === '') {
+      onAporteDiaChange(0);
+    } else if (Number.isFinite(numero) && numero >= 0) {
+      onAporteDiaChange(numero);
+    }
+  };
+
+  const salvarAportePadrao = () => {
+    if (!aporteDiaValido) return;
+    if (onSalvarAportePadrao(aporteDiaNumerico)) {
+      setMensagemRegistro('Aporte padrão atualizado.');
+    }
+  };
+
+  const salvarMetas = () => {
+    const soma = Object.values(metasDraft).reduce((total, valor) => total + Number(valor), 0);
+    if (Math.round(soma * 100) !== 10000) {
+      setErroMetas('A soma das metas precisa ser exatamente 100%.');
+      return;
+    }
+    if (onSalvarMetasAlocacao(metasDraft)) {
+      setErroMetas('');
+      setMensagemRegistro('Metas de alocação salvas.');
+    } else {
+      setErroMetas('Informe percentuais válidos entre 0% e 100%.');
+    }
+  };
+
+  const alternarAtivo = (ticker) => {
+    setAtivosSelecionados((atuais) => {
+      const novos = new Set(atuais);
+      if (novos.has(ticker)) novos.delete(ticker);
+      else novos.add(ticker);
+      return novos;
+    });
+  };
+
+  const registrarComprasSugeridas = () => {
+    if (!window.confirm('Registrar estas compras e atualizar Tesouro, cotas e preço médio?')) return;
+    onRegistrarCompras({
+      tesouro: tesouroParaRegistro,
+      compras: comprasSugeridas.map((compra) => ({
+        ticker: compra.ativo?.ticker,
+        quantidade: compra.quantidade,
+        preco: compra.preco,
+        troco: compra.troco,
+      })),
+    });
+    setMensagemRegistro('Compras registradas; valores não usados direcionados ao Tesouro.');
+  };
   return (
     <>
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
@@ -207,11 +319,85 @@ export default function InvestirTab({ data, actions }) {
               </p>
             </div>
           </div>
-          <div className="rounded-xl border border-emerald-500/25 bg-emerald-500/10 px-4 py-2">
-            <p className="text-[10px] uppercase tracking-wide text-emerald-200">Aporte do mês</p>
-            <p className="mt-0.5 text-lg font-bold text-emerald-300">{formatBRL(rebalanceamento.aporteMensal)}</p>
+          <div className="rounded-xl border border-emerald-500/25 bg-emerald-500/10 px-4 py-3">
+            <label htmlFor="aporte-do-dia" className="text-[10px] uppercase tracking-wide text-emerald-200">
+              Aporte do Dia / Mensal
+            </label>
+            <div className="mt-1 flex items-center gap-2">
+              <span className="text-sm text-emerald-300">R$</span>
+              <input
+                id="aporte-do-dia"
+                type="number"
+                min="0"
+                step="0.01"
+                value={aporteDiaInput}
+                onChange={(event) => alterarAporteDia(event.target.value)}
+                className="w-32 rounded-md border border-emerald-500/30 bg-slate-950 px-2 py-1 text-sm font-bold text-white"
+              />
+              <button
+                type="button"
+                disabled={!aporteDiaValido}
+                onClick={salvarAportePadrao}
+                className="flex cursor-pointer items-center gap-1 rounded-lg bg-emerald-500 px-2.5 py-2 text-[10px] font-bold text-slate-950 disabled:cursor-not-allowed disabled:opacity-50"
+              >
+                <Save className="h-3.5 w-3.5" /> Salvar como padrão mensal
+              </button>
+            </div>
           </div>
         </div>
+
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex flex-wrap gap-2">
+            {[
+              { id: 'equilibrar', label: 'Equilibrar Carteira' },
+              { id: 'proporcaoFixa', label: 'Proporção Fixa' },
+            ].map((modo) => (
+              <button
+                key={modo.id}
+                type="button"
+                onClick={() => setModoRebalanceamento(modo.id)}
+                className={`cursor-pointer rounded-lg px-3 py-2 text-xs font-semibold transition ${
+                  modoRebalanceamento === modo.id
+                    ? 'bg-emerald-500 text-slate-950'
+                    : 'border border-slate-700 bg-slate-950 text-slate-300'
+                }`}
+              >
+                {modo.label}
+              </button>
+            ))}
+          </div>
+          <div className="flex flex-wrap items-end gap-2">
+            {[
+              { id: 'tesouro', label: 'Tesouro' },
+              { id: 'fiis', label: 'FIIs' },
+              { id: 'acoes', label: 'Ações' },
+            ].map((meta) => (
+              <label key={meta.id} className="text-[10px] text-slate-400">
+                {meta.label} %
+                <input
+                  type="number"
+                  min="0"
+                  max="100"
+                  step="0.1"
+                  value={metasDraft[meta.id]}
+                  onChange={(event) => setMetasDraft((atuais) => ({
+                    ...atuais,
+                    [meta.id]: event.target.value === '' ? '' : Number(event.target.value),
+                  }))}
+                  className="mt-1 block w-20 rounded-lg border border-slate-700 bg-slate-950 px-2 py-1.5 text-sm text-white"
+                />
+              </label>
+            ))}
+            <button
+              type="button"
+              onClick={salvarMetas}
+              className="flex cursor-pointer items-center gap-1 rounded-lg border border-slate-700 px-3 py-2 text-xs font-semibold text-slate-200 transition hover:border-emerald-500/50"
+            >
+              <Save className="h-3.5 w-3.5" /> Salvar metas
+            </button>
+          </div>
+        </div>
+        {erroMetas && <p role="alert" className="text-xs text-rose-300">{erroMetas}</p>}
 
         <div className="grid grid-cols-1 gap-3 md:grid-cols-3">
           {rebalanceamento.classes.map((classe) => (
@@ -239,26 +425,69 @@ export default function InvestirTab({ data, actions }) {
           ))}
         </div>
 
-        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
           {[
-            { id: 'fiis', nome: 'Melhor oportunidade em FIIs', ativo: rebalanceamento.melhoresOportunidades.fiis },
-            { id: 'acoes', nome: 'Melhor oportunidade em Ações', ativo: rebalanceamento.melhoresOportunidades.acoes },
-          ].map((item) => (
-            <div key={item.id} className="flex items-center justify-between gap-3 rounded-xl border border-amber-500/20 bg-amber-500/5 p-3.5">
-              <div className="flex min-w-0 items-center gap-2">
-                <Sparkles className="h-4 w-4 shrink-0 text-amber-400" />
-                <div className="min-w-0">
-                  <p className="text-[10px] text-slate-400">{item.nome}</p>
-                  <p className="truncate text-sm font-bold text-white">
-                    {item.ativo ? `${item.ativo.ticker} · Nota ${item.ativo.score}/100` : 'Sem ativo disponível'}
-                  </p>
-                </div>
-              </div>
-              {item.ativo && (
-                <p className="shrink-0 text-xs font-semibold text-amber-300">{formatBRL(item.ativo.preco)}</p>
-              )}
+            { id: 'fiis', title: 'Escolher FIIs para o aporte' },
+            { id: 'acoes', title: 'Escolher Ações para o aporte' },
+          ].map((grupo) => (
+            <div key={grupo.id} className="space-y-2 rounded-xl border border-amber-500/20 bg-amber-500/5 p-3.5">
+              <p className="flex items-center gap-2 text-xs font-semibold text-amber-200">
+                <Sparkles className="h-4 w-4 text-amber-400" /> {grupo.title}
+              </p>
+              {rebalanceamento.melhoresOportunidades[grupo.id].map((ativo) => (
+                <label key={ativo.ticker} className="flex cursor-pointer items-center justify-between gap-3 rounded-lg bg-slate-950/60 p-2.5">
+                  <span className="flex min-w-0 items-center gap-2">
+                    <input
+                      type="checkbox"
+                      checked={ativosSelecionados.has(ativo.ticker)}
+                      onChange={() => alternarAtivo(ativo.ticker)}
+                      className="accent-emerald-500"
+                    />
+                    <span className="min-w-0">
+                      <span className="block truncate text-xs font-bold text-white">{ativo.ticker}</span>
+                      <span className="block text-[10px] text-slate-500">Nota {ativo.score}/100</span>
+                    </span>
+                  </span>
+                  <span className="shrink-0 text-xs font-semibold text-amber-300">{formatBRL(ativo.preco)}</span>
+                </label>
+              ))}
             </div>
           ))}
+        </div>
+
+        <div className="space-y-3 rounded-xl border border-slate-800 bg-slate-950/50 p-4">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h4 className="text-sm font-bold text-white">Lista de Compras do Dia (em Cotas Inteiras)</h4>
+              <p className="mt-1 text-[11px] text-slate-400">
+                Tesouro direcionado: {formatBRL(tesouroParaRegistro)}. Considere dividir entre os CPFs de Márcio e Joélia (isenção B3 até 6 salários mínimos/CPF).
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={registrarComprasSugeridas}
+              disabled={!aporteDiaValido}
+              className="flex cursor-pointer items-center gap-1.5 rounded-lg bg-emerald-500 px-3 py-2 text-xs font-bold text-slate-950 transition hover:bg-emerald-400 disabled:cursor-not-allowed disabled:opacity-50"
+            >
+              <ShoppingCart className="h-4 w-4" /> Registrar Compras na Carteira
+            </button>
+          </div>
+          {comprasSugeridas.length === 0 ? (
+            <p className="text-xs text-slate-500">Selecione ativos de FIIs ou Ações para gerar a lista; os valores sem ativo irão para o Tesouro.</p>
+          ) : (
+            <div className="space-y-2">
+              {comprasSugeridas.map((compra) => (
+                <div key={compra.id} className="grid grid-cols-2 gap-2 rounded-lg border border-slate-800 p-3 text-xs sm:grid-cols-5">
+                  <span className="font-bold text-white">{compra.ativo.ticker}</span>
+                  <span className="text-slate-400">Preço: {formatBRL(compra.preco)}</span>
+                  <span className="text-slate-400">Quantidade: {compra.quantidade}</span>
+                  <span className="text-emerald-300">Subtotal: {formatBRL(compra.subtotal)}</span>
+                  <span className="text-amber-300">Troco: {formatBRL(compra.troco)}</span>
+                </div>
+              ))}
+            </div>
+          )}
+          {mensagemRegistro && <p role="status" className="text-xs text-emerald-300">{mensagemRegistro}</p>}
         </div>
       </section>
 

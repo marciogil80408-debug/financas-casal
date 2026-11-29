@@ -1,22 +1,18 @@
 {
-  "name": "Márcio & Joelia • Finanças",
+  "name": "Finanças Casal • Márcio e Joélia",
   "short_name": "Finanças MJ",
   "description": "Controle Financeiro, JM Docinhos e Radar B3",
   "start_url": "/",
   "display": "standalone",
   "orientation": "portrait",
   "background_color": "#070D19",
-  "theme_color": "#0B1221",
+  "theme_color": "#070D19",
   "icons": [
     {
-      "src": "/icon-192.png",
-      "sizes": "192x192",
-      "type": "image/png"
-    },
-    {
-      "src": "/icon-512.png",
-      "sizes": "512x512",
-      "type": "image/png"
+      "src": "/mj-icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
     }
   ]
 }
