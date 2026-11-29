@@ -140,6 +140,7 @@ const SimulacaoChart = React.memo(function SimulacaoChart({ data }) {
           tickMargin={8}
         />
         <YAxis
+          domain={[0, 'auto']}
           stroke="#64748b"
           fontSize={11}
           tickFormatter={(valor) => `R$${Math.round(valor / 1000)}k`}
@@ -453,7 +454,10 @@ export default function App() {
         ano,
         patrimonio: Math.round(saldo),
         aportado: Math.round(aportado),
-        juros: Math.max(0, Math.round(saldo - patrimonioPessoal - aportado)),
+        juros: Math.max(
+          0,
+          Math.round(saldo) - Math.round(patrimonioPessoal + Math.round(aportado))
+        ),
       });
       for (let m = 0; m < 12; m++) {
         saldo = saldo * (1 + taxaMensal) + simAporte;
@@ -461,11 +465,16 @@ export default function App() {
       }
     }
     const final = pontos[pontos.length - 1];
+    const totalBolso = Math.round(patrimonioPessoal + final.aportado);
+    const totalJuros = Math.max(0, final.patrimonio - totalBolso);
     return {
       pontos,
+      aporteMensal: simAporte,
+      prazoAnos: simAnos,
       patrimonioFinal: final.patrimonio,
-      totalBolso: Math.round(patrimonioPessoal + final.aportado),
-      totalJuros: final.juros,
+      totalAportado: final.aportado,
+      totalBolso,
+      totalJuros,
       rendaVitalicia: Math.round(final.patrimonio * 0.0055),
       rendaTesouro: Math.round((final.patrimonio / 240) * 1.8),
     };
@@ -972,7 +981,7 @@ export default function App() {
 
                     <div className="grid grid-cols-2 gap-3">
                       <div className="bg-slate-950/70 rounded-xl p-3.5 border border-slate-800">
-                        <p className="text-[11px] text-slate-400">Patrimônio em {simAnos}a</p>
+                        <p className="text-[11px] text-slate-400">Patrimônio em {simulacao.prazoAnos}a</p>
                         <p className="text-lg font-bold text-emerald-400 mt-0.5">{formatBRL(simulacao.patrimonioFinal)}</p>
                         <p className="text-[11px] text-slate-500 mt-1">Só juros: {formatBRL(simulacao.totalJuros)}</p>
                       </div>
@@ -986,6 +995,30 @@ export default function App() {
 
                   <div className="lg:col-span-2 h-72 w-full min-w-0">
                     <SimulacaoChart data={pontosSimulacaoAdiados} />
+                  </div>
+                </div>
+
+                <div className="mt-5 grid grid-cols-2 gap-3 sm:grid-cols-3 xl:grid-cols-5">
+                  <div className="rounded-xl border border-emerald-500/20 bg-emerald-500/5 p-3">
+                    <p className="text-[10px] uppercase tracking-wide text-slate-400">Aporte considerado</p>
+                    <p className="mt-1 text-sm font-bold text-emerald-300">{formatBRL(simulacao.aporteMensal)}/mês</p>
+                  </div>
+                  <div className="rounded-xl border border-amber-500/20 bg-amber-500/5 p-3">
+                    <p className="text-[10px] uppercase tracking-wide text-slate-400">Prazo considerado</p>
+                    <p className="mt-1 text-sm font-bold text-amber-300">{simulacao.prazoAnos} anos</p>
+                  </div>
+                  <div className="rounded-xl border border-slate-700 bg-slate-950/50 p-3">
+                    <p className="text-[10px] uppercase tracking-wide text-slate-400">Total do bolso</p>
+                    <p className="mt-1 text-sm font-bold text-white">{formatBRL(simulacao.totalBolso)}</p>
+                    <p className="mt-0.5 text-[10px] text-slate-500">Saldo atual + aportes</p>
+                  </div>
+                  <div className="rounded-xl border border-sky-500/20 bg-sky-500/5 p-3">
+                    <p className="text-[10px] uppercase tracking-wide text-slate-400">Juros acumulados</p>
+                    <p className="mt-1 text-sm font-bold text-sky-300">{formatBRL(simulacao.totalJuros)}</p>
+                  </div>
+                  <div className="col-span-2 rounded-xl border border-emerald-500/30 bg-emerald-500/10 p-3 sm:col-span-1">
+                    <p className="text-[10px] uppercase tracking-wide text-slate-400">Patrimônio final</p>
+                    <p className="mt-1 text-sm font-bold text-emerald-300">{formatBRL(simulacao.patrimonioFinal)}</p>
                   </div>
                 </div>
               </div>
