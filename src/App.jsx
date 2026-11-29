@@ -83,11 +83,12 @@ const INITIAL_DATA = {
     mercadoPago: { saldo: 0 },
   },
   fundoObra: 1200,
+  receitasSalvas: [],
   cartoes: [
     { id: 1, nome: 'Cartão 1 • Márcio', tag: 'Casa & Família', gasto: 5200, meta: 8000, diaFechamento: 1, diaVencimento: 10, cor: 'from-emerald-500 to-amber-400' },
     { id: 2, nome: 'Cartão 2 • Márcio', tag: 'Pessoal Márcio', gasto: 320, meta: 500, diaFechamento: 1, diaVencimento: 10, cor: 'from-emerald-500 to-teal-400' },
-    { id: 3, nome: 'Cartão 3 • Joelia', tag: 'Pessoal Joelia', gasto: 280, meta: 500, diaFechamento: 1, diaVencimento: 10, cor: 'from-emerald-500 to-teal-400' },
-    { id: 4, nome: 'Cartão 4 • Joelia', tag: 'Exclusivo JM Docinhos', gasto: 1450, meta: 3000, diaFechamento: 1, diaVencimento: 10, cor: 'from-amber-400 to-emerald-500' },
+    { id: 3, nome: 'Cartão 3 • Joélia', tag: 'Pessoal Joélia', gasto: 280, meta: 500, diaFechamento: 1, diaVencimento: 10, cor: 'from-emerald-500 to-teal-400' },
+    { id: 4, nome: 'Cartão 4 • Joélia', tag: 'Exclusivo JM Docinhos', gasto: 1450, meta: 3000, diaFechamento: 1, diaVencimento: 10, cor: 'from-amber-400 to-emerald-500' },
   ],
   movimentosDoceria: [
     { id: 1, tipo: 'entrada', desc: 'Entradas da Doceria (Semana)', valor: 2850 },
@@ -301,6 +302,26 @@ const normalizarDados = (dados) => {
         dataISO: dataIsoValida(movimentoSeguro.dataISO) ? movimentoSeguro.dataISO : hoje,
       };
     }),
+    receitasSalvas: Array.isArray(dadosComPadrao.receitasSalvas)
+      ? dadosComPadrao.receitasSalvas.filter((receita) => (
+        receita && typeof receita === 'object' && !Array.isArray(receita)
+      )).map((receita, indice) => {
+        const numeroSeguro = (valor, fallback) => (
+          Number.isFinite(Number(valor)) && Number(valor) >= 0 ? Number(valor) : fallback
+        );
+        return {
+          ...receita,
+          id: receita.id ?? `receita-${indice}`,
+          nome: typeof receita.nome === 'string' ? receita.nome : '',
+          custoIngredientes: numeroSeguro(receita.custoIngredientes, 0),
+          custoEmbalagens: numeroSeguro(receita.custoEmbalagens, 0),
+          custosFixos: numeroSeguro(receita.custosFixos, 0),
+          quantidadeUnidades: Math.max(1, Math.floor(numeroSeguro(receita.quantidadeUnidades, 1))),
+          margemDesejada: Math.min(99, numeroSeguro(receita.margemDesejada, 50)),
+          percentualReinvestir: Math.min(100, numeroSeguro(receita.percentualReinvestir, 50)),
+        };
+      })
+      : [],
     movimentosCartoes: Array.isArray(dadosComPadrao.movimentosCartoes)
       ? dadosComPadrao.movimentosCartoes.map((movimento) => {
         const movimentoSeguro = movimento && typeof movimento === 'object' ? movimento : {};
@@ -1496,6 +1517,48 @@ export default function App() {
     setModalDoceria(false);
   };
 
+  const salvarReceitaDoceria = (receita) => {
+    setDados((prev) => ({
+      ...prev,
+      receitasSalvas: [...(Array.isArray(prev.receitasSalvas) ? prev.receitasSalvas : []), receita],
+    }));
+  };
+
+  const excluirReceitaDoceria = (id) => {
+    setDados((prev) => ({
+      ...prev,
+      receitasSalvas: (Array.isArray(prev.receitasSalvas) ? prev.receitasSalvas : [])
+        .filter((receita) => receita.id !== id),
+    }));
+  };
+
+  const registrarVendaPrecificada = (nome, valor) => {
+    const valorVenda = Number(valor);
+    if (!nome || !Number.isFinite(valorVenda) || valorVenda <= 0) return;
+    setDados((prev) => {
+      const doceriaSaldo = (Number(prev.doceriaSaldo) || 0) + valorVenda;
+      const contas = prev.contas || INITIAL_DATA.contas;
+      return {
+        ...prev,
+        doceriaSaldo,
+        contas: {
+          ...contas,
+          picpayJMDocinhos: { ...contas.picpayJMDocinhos, saldo: doceriaSaldo },
+        },
+        movimentosDoceria: [
+          {
+            id: Date.now(),
+            tipo: 'entrada',
+            desc: `Venda · ${nome}`,
+            valor: valorVenda,
+            dataISO: dataAtualISO(),
+          },
+          ...(Array.isArray(prev.movimentosDoceria) ? prev.movimentosDoceria : []),
+        ],
+      };
+    });
+  };
+
   const retirarProLabore = (valor) => {
     const valorRetirada = Number(valor);
     if (
@@ -1641,14 +1704,14 @@ export default function App() {
       {/* ÁREA PRINCIPAL */}
       <div className="flex-1 flex flex-col min-w-0">
         {/* Topo Mobile */}
-        <header className="lg:hidden px-5 pt-5 pb-4 bg-[#0B1221] flex items-center justify-between border-b border-slate-800/70 sticky top-0 z-20">
-          <div className="flex items-center gap-3">
+        <header className="lg:hidden px-5 pt-5 pb-4 bg-[#0B1221] flex flex-wrap items-center justify-between gap-x-3 gap-y-2 border-b border-slate-800/70 sticky top-0 z-20">
+          <div className="flex min-w-0 items-center gap-3">
             <div className="w-9 h-9 rounded-full bg-emerald-500/15 border border-emerald-500/40 flex items-center justify-center text-emerald-400 font-bold text-sm">
               MJ
             </div>
             <div>
-              <h1 className="text-base font-semibold text-white">Márcio & Joélia</h1>
-              <p className="text-xs text-slate-400">{abaAtual?.titulo}</p>
+              <h1 className="truncate text-sm font-semibold text-white sm:text-base">Márcio & Joélia</h1>
+              <p className="truncate text-xs text-slate-400">{abaAtual?.titulo}</p>
             </div>
           </div>
           <div className="flex items-center gap-2">
@@ -1691,7 +1754,7 @@ export default function App() {
             </p>
           </div>
           <div className="flex items-center gap-3">
-            <span className={`text-xs px-3 py-2 rounded-xl border font-medium ${
+            <span className={`order-3 text-xs px-3 py-2 rounded-xl border font-medium ${
               salvandoNuvem
                 ? 'bg-amber-500/10 text-amber-300 border-amber-500/30'
                 : firebaseConectado
@@ -1701,26 +1764,28 @@ export default function App() {
               {salvandoNuvem ? 'Salvando...' : firebaseConectado ? 'Nuvem OK' : 'Offline'}
             </span>
             <button
+              onClick={() => setModalBackup(true)}
+              title="Backup JSON"
+              aria-label="Abrir Backup JSON"
+              className="order-4 flex items-center gap-1.5 rounded-xl border border-slate-700 px-3 py-2 text-xs font-semibold text-slate-300 transition hover:border-emerald-500/50 hover:text-white"
+            >
+              <Download className="h-4 w-4" /> Backup
+            </button>
+            <button
               onClick={() => setAba('radar')}
-              className="px-4 py-2 rounded-xl bg-amber-500/15 hover:bg-amber-500/25 border border-amber-500/30 text-amber-300 text-xs font-semibold flex items-center gap-2 transition cursor-pointer"
+              className="order-1 px-4 py-2 rounded-xl bg-amber-500/15 hover:bg-amber-500/25 border border-amber-500/30 text-amber-300 text-xs font-semibold flex items-center gap-2 transition cursor-pointer"
             >
               <Sparkles className="w-4 h-4" /> Top Compra Hoje: {ativosAnalisados[0]?.ticker}
             </button>
             <button
               onClick={abrirModalAporteGeral}
-              className="px-4 py-2 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 text-xs font-bold flex items-center gap-2 transition cursor-pointer"
+              className="order-2 px-4 py-2 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 text-xs font-bold flex items-center gap-2 transition cursor-pointer"
             >
               <Plus className="w-4 h-4" /> Atribuir
             </button>
             <button
-              onClick={() => setModalBackup(true)}
-              className="flex items-center gap-1.5 rounded-xl border border-slate-700 px-3 py-2 text-xs font-semibold text-slate-300 transition hover:border-emerald-500/50 hover:text-white"
-            >
-              <Download className="h-4 w-4" /> Backup JSON
-            </button>
-            <button
               onClick={encerrarSessao}
-              className="flex items-center gap-1.5 rounded-xl border border-slate-700 px-3 py-2 text-xs font-semibold text-slate-300 transition hover:border-slate-500 hover:text-white"
+              className="order-5 flex items-center gap-1.5 rounded-xl border border-slate-700 px-3 py-2 text-xs font-semibold text-slate-300 transition hover:border-slate-500 hover:text-white"
             >
               <LogOut className="h-4 w-4" /> Sair
             </button>
@@ -1764,6 +1829,9 @@ export default function App() {
               onAbrirLancamento={() => setModalDoceria(true)}
               onRemoverMovimento={removerMovimentoDoceria}
               onRetirada={retirarProLabore}
+              onSalvarReceita={salvarReceitaDoceria}
+              onExcluirReceita={excluirReceitaDoceria}
+              onRegistrarVenda={registrarVendaPrecificada}
             />
           )}
 

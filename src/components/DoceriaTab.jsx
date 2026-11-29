@@ -7,7 +7,15 @@ const mesAtualISO = () => {
   return `${hoje.getFullYear()}-${String(hoje.getMonth() + 1).padStart(2, '0')}`;
 };
 
-export default function DoceriaTab({ dados, onAbrirLancamento, onRemoverMovimento, onRetirada }) {
+export default function DoceriaTab({
+  dados,
+  onAbrirLancamento,
+  onRemoverMovimento,
+  onRetirada,
+  onSalvarReceita,
+  onExcluirReceita,
+  onRegistrarVenda,
+}) {
   const [mesSelecionado, setMesSelecionado] = useState(mesAtualISO);
   const [valorRetirada, setValorRetirada] = useState('');
   const [produto, setProduto] = useState('');
@@ -15,7 +23,7 @@ export default function DoceriaTab({ dados, onAbrirLancamento, onRemoverMoviment
   const [custoEmbalagens, setCustoEmbalagens] = useState('');
   const [custosFixos, setCustosFixos] = useState('');
   const [quantidadeUnidades, setQuantidadeUnidades] = useState('1');
-  const [margemDesejada, setMargemDesejada] = useState('40');
+  const [margemDesejada, setMargemDesejada] = useState('50');
   const [percentualReinvestir, setPercentualReinvestir] = useState('50');
   const movimentos = Array.isArray(dados.movimentosDoceria) ? dados.movimentosDoceria : [];
   const movimentosDoMes = movimentos.filter(
@@ -37,10 +45,43 @@ export default function DoceriaTab({ dados, onAbrirLancamento, onRemoverMoviment
   const margemNumerica = Math.min(99, Math.max(0, Number(margemDesejada) || 0));
   const custoPorUnidade = unidades > 0 ? custoTotal / unidades : 0;
   const precoVendaSugerido = margemNumerica < 100
-    ? custoPorUnidade / (1 - margemNumerica / 100)
+    ? Math.round((custoPorUnidade / (1 - margemNumerica / 100)) * 100) / 100
     : 0;
-  const lucroTotalPrecificador = Math.max(0, (precoVendaSugerido * unidades) - custoTotal);
+  const lucroTotalPrecificador = Math.max(0, Math.round(((precoVendaSugerido * unidades) - custoTotal) * 100) / 100);
   const percentualReinvestirNumerico = Math.min(100, Math.max(0, Number(percentualReinvestir) || 0));
+  const receitasSalvas = Array.isArray(dados.receitasSalvas) ? dados.receitasSalvas : [];
+  const precoVendaTotal = Math.round(precoVendaSugerido * unidades * 100) / 100;
+
+  const salvarReceita = () => {
+    const nome = produto.trim();
+    if (!nome || unidades < 1) return;
+    onSalvarReceita({
+      id: Date.now(),
+      nome,
+      custoIngredientes: Math.max(0, Number(custoIngredientes) || 0),
+      custoEmbalagens: Math.max(0, Number(custoEmbalagens) || 0),
+      custosFixos: Math.max(0, Number(custosFixos) || 0),
+      quantidadeUnidades: unidades,
+      margemDesejada: margemNumerica,
+      percentualReinvestir: percentualReinvestirNumerico,
+    });
+  };
+
+  const carregarReceita = (receita) => {
+    setProduto(receita.nome || '');
+    setCustoIngredientes(String(receita.custoIngredientes ?? 0));
+    setCustoEmbalagens(String(receita.custoEmbalagens ?? 0));
+    setCustosFixos(String(receita.custosFixos ?? 0));
+    setQuantidadeUnidades(String(receita.quantidadeUnidades ?? 1));
+    setMargemDesejada(String(receita.margemDesejada ?? 50));
+    setPercentualReinvestir(String(receita.percentualReinvestir ?? 50));
+  };
+
+  const confirmarVendaPrecificada = () => {
+    if (!produto.trim() || precoVendaTotal <= 0) return;
+    if (!window.confirm(`Registrar ${formatBRL(precoVendaTotal)} de faturamento para "${produto.trim()}" no Caixa da Doceria?`)) return;
+    onRegistrarVenda(produto.trim(), precoVendaTotal);
+  };
 
   const confirmarRetirada = (event) => {
     event.preventDefault();
@@ -162,7 +203,7 @@ export default function DoceriaTab({ dados, onAbrirLancamento, onRemoverMoviment
                 </label>
               ))}
               <label className="text-[11px] text-slate-400">
-                Margem desejada (%)
+                Margem de lucro desejada (%)
                 <input
                   type="number"
                   min="0"
@@ -174,7 +215,7 @@ export default function DoceriaTab({ dados, onAbrirLancamento, onRemoverMoviment
                 />
               </label>
               <label className="text-[11px] text-slate-400">
-                Reinvestir (%)
+                Cofrinho JM Docinhos (%) · Pró-labore no restante
                 <input
                   type="number"
                   min="0"
@@ -186,6 +227,9 @@ export default function DoceriaTab({ dados, onAbrirLancamento, onRemoverMoviment
                 />
               </label>
             </div>
+            <p className="text-[11px] text-slate-400">
+              Divisão do lucro: {percentualReinvestirNumerico}% Cofrinho JM Docinhos · {100 - percentualReinvestirNumerico}% Pró-labore do Casal
+            </p>
             <div className="grid grid-cols-2 gap-2 text-xs">
               <div className="rounded-lg bg-slate-950/70 p-3">
                 <p className="text-slate-500">Custo Total{produto ? ` · ${produto}` : ''}</p>
@@ -194,6 +238,10 @@ export default function DoceriaTab({ dados, onAbrirLancamento, onRemoverMoviment
               <div className="rounded-lg bg-slate-950/70 p-3">
                 <p className="text-slate-500">Custo por Unidade</p>
                 <p className="mt-1 font-bold text-white">{formatBRL(custoPorUnidade)}</p>
+              </div>
+              <div className="rounded-lg bg-emerald-500/10 p-3">
+                <p className="text-emerald-200">Preço de Venda Sugerido · total</p>
+                <p className="mt-1 font-bold text-emerald-300">{formatBRL(precoVendaTotal)}</p>
               </div>
               <div className="rounded-lg bg-emerald-500/10 p-3">
                 <p className="text-emerald-200">Preço de Venda Sugerido / unidade</p>
@@ -205,8 +253,55 @@ export default function DoceriaTab({ dados, onAbrirLancamento, onRemoverMoviment
               </div>
             </div>
             <div className="flex flex-wrap justify-between gap-2 rounded-lg border border-amber-500/20 bg-amber-500/5 p-3 text-xs">
-              <span className="text-slate-300">Reinvestir no Cofrinho JM: {formatBRL(lucroTotalPrecificador * percentualReinvestirNumerico / 100)}</span>
+              <span className="text-slate-300">Cofrinho JM Docinhos: {formatBRL(lucroTotalPrecificador * percentualReinvestirNumerico / 100)}</span>
               <span className="text-amber-200">Pró-labore do Casal: {formatBRL(lucroTotalPrecificador * (100 - percentualReinvestirNumerico) / 100)}</span>
+            </div>
+            <div className="grid gap-2 sm:grid-cols-2">
+              <button
+                type="button"
+                onClick={salvarReceita}
+                disabled={!produto.trim()}
+                className="cursor-pointer rounded-lg border border-emerald-500/40 px-3 py-2.5 text-xs font-bold text-emerald-300 transition hover:bg-emerald-500/10 disabled:cursor-not-allowed disabled:opacity-50"
+              >
+                Salvar ficha precificada
+              </button>
+              <button
+                type="button"
+                onClick={confirmarVendaPrecificada}
+                disabled={!produto.trim() || precoVendaTotal <= 0}
+                className="cursor-pointer rounded-lg bg-emerald-500 px-3 py-2.5 text-xs font-bold text-slate-950 transition hover:bg-emerald-400 disabled:cursor-not-allowed disabled:opacity-50"
+              >
+                Registrar esta venda no Caixa da Doceria
+              </button>
+            </div>
+            <div className="space-y-2 border-t border-slate-800 pt-4">
+              <h4 className="text-xs font-bold text-slate-200">Receitas Salvas</h4>
+              {receitasSalvas.length === 0 ? (
+                <p className="text-xs text-slate-500">Nenhuma ficha salva ainda.</p>
+              ) : (
+                receitasSalvas.map((receita) => (
+                  <div key={receita.id} className="flex items-center justify-between gap-3 rounded-lg bg-slate-950/70 px-3 py-2">
+                    <span className="min-w-0 truncate text-xs text-slate-300">{receita.nome}</span>
+                    <div className="flex shrink-0 gap-2">
+                      <button
+                        type="button"
+                        onClick={() => carregarReceita(receita)}
+                        className="cursor-pointer text-xs font-semibold text-emerald-300 hover:text-emerald-200"
+                      >
+                        Carregar
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => onExcluirReceita(receita.id)}
+                        aria-label={`Excluir receita ${receita.nome}`}
+                        className="cursor-pointer text-slate-500 hover:text-rose-400"
+                      >
+                        <Trash2 className="h-4 w-4" />
+                      </button>
+                    </div>
+                  </div>
+                ))
+              )}
             </div>
           </div>
         </details>
