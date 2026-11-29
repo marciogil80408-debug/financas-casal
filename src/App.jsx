@@ -1,73 +1,25 @@
-import React, { useState, useEffect, useMemo, useRef, useDeferredValue } from 'react';
+import React, { useState, useEffect, useMemo, useRef } from 'react';
 import {
-  Home, CreditCard, Store, TrendingUp, Sparkles, Plus, ArrowRightLeft,
-  Wallet, PiggyBank, ShieldCheck, Sliders, X, CheckCircle2, RotateCcw,
-  Trash2, RefreshCw, ExternalLink, KeyRound, Cloud, ShoppingCart
+  Home, CreditCard, Store, TrendingUp, Sparkles, Plus, Sliders, X,
+  CheckCircle2, RefreshCw, ExternalLink, KeyRound, Cloud, ShoppingCart,
+  LogOut, LoaderCircle
 } from 'lucide-react';
 import { doc, onSnapshot, setDoc } from 'firebase/firestore';
-import { db } from './firebase';
+import {
+  getRedirectResult, onAuthStateChanged, signInWithPopup, signInWithRedirect, signOut
+} from 'firebase/auth';
+import { auth, db, googleProvider } from './firebase';
+import { calcularMetaReversa, calcularSimulacao, formatBRL } from './utils/simulacao';
+import InicioTab from './components/InicioTab';
+import CartoesTab from './components/CartoesTab';
+import DoceriaTab from './components/DoceriaTab';
 import {
   PieChart, Pie, Cell, ResponsiveContainer, AreaChart, Area,
   XAxis, YAxis, Tooltip, CartesianGrid, Legend
 } from 'recharts';
 
-const formatBRL = (val) =>
-  new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' }).format(val || 0);
-
-const TAXA_RENDA_VITALICIA = 0.0055;
-const FATOR_RENDA_MAIS = 1.8 / 240;
-
-const calcularTaxaMensal = (taxaReal) => Math.pow(1 + taxaReal / 100, 1 / 12) - 1;
-
-const calcularSimulacao = ({ patrimonioInicial, aporteMensal, prazoAnos, taxaReal }) => {
-  const taxaMensal = calcularTaxaMensal(taxaReal);
-  const pontos = [];
-  let saldo = patrimonioInicial;
-
-  for (let ano = 0; ano <= prazoAnos; ano++) {
-    const totalAportado = patrimonioInicial + aporteMensal * ano * 12;
-    const patrimonio = saldo;
-    pontos.push({
-      ano,
-      patrimonio,
-      totalAportado,
-      jurosAcumulados: patrimonio - totalAportado,
-    });
-
-    if (ano < prazoAnos) {
-      for (let mes = 0; mes < 12; mes++) {
-        saldo = saldo * (1 + taxaMensal) + aporteMensal;
-      }
-    }
-  }
-
-  const final = pontos[pontos.length - 1];
-  return {
-    pontos,
-    patrimonioInicial,
-    aporteMensal,
-    prazoAnos,
-    totalAportado: final.totalAportado,
-    jurosAcumulados: final.jurosAcumulados,
-    patrimonioFinal: final.patrimonio,
-    rendaVitaliciaMensal: final.patrimonio * TAXA_RENDA_VITALICIA,
-    rendaMaisMensal: final.patrimonio * FATOR_RENDA_MAIS,
-  };
-};
-
-const formatarPrazoMeses = (meses) => {
-  if (!Number.isFinite(meses)) return 'Não alcançável com o aporte atual';
-  if (meses <= 0) return 'Meta já atingida';
-
-  const mesesInteiros = Math.ceil(meses);
-  const anos = Math.floor(mesesInteiros / 12);
-  const mesesRestantes = mesesInteiros % 12;
-  if (anos === 0) return `${mesesRestantes} ${mesesRestantes === 1 ? 'mês' : 'meses'}`;
-  if (mesesRestantes === 0) return `${anos} ${anos === 1 ? 'ano' : 'anos'}`;
-  return `${anos} ${anos === 1 ? 'ano' : 'anos'} e ${mesesRestantes} ${mesesRestantes === 1 ? 'mês' : 'meses'}`;
-};
-
 const COUPLE_DOC_ID = 'marcio_joelia_v2';
+const ALLOWED_EMAILS = ['marciogil80408@gmail.com', 'joeliasoares16@gmail.com'];
 const LOCAL_DATA_KEY = `${COUPLE_DOC_ID}_dados`;
 const LOCAL_ASSETS_KEY = `${COUPLE_DOC_ID}_ativos`;
 
@@ -235,7 +187,12 @@ const SimulacaoChart = React.memo(function SimulacaoChart({ data }) {
 
 export default function App() {
   const [aba, setAba] = useState('inicio');
+  const [usuario, setUsuario] = useState(null);
+  const [authCarregando, setAuthCarregando] = useState(true);
+  const [entrando, setEntrando] = useState(false);
+  const [erroAuth, setErroAuth] = useState('');
   const [hidratado, setHidratado] = useState(false);
+  const [uidDadosCarregados, setUidDadosCarregados] = useState(null);
   const [firebaseConectado, setFirebaseConectado] = useState(false);
   const [dados, setDados] = useState(INITIAL_DATA);
   const [ativos, setAtivos] = useState(INITIAL_ATIVOS);
@@ -269,14 +226,81 @@ export default function App() {
   const [cartaoOrigemAcerto, setCartaoOrigemAcerto] = useState(1);
 
   // Simulador Renda Futura
-  const [simAporte, setSimAporte] = useState(2123);
-  const [simAnos, setSimAnos] = useState(20);
-  const [simTaxaReal] = useState(6.8);
+  const [aporteSimulador, setAporteSimulador] = useState(2123);
+  const [prazoSimulador, setPrazoSimulador] = useState(20);
+  const taxaReal = 6.8;
   const [tipoMeta, setTipoMeta] = useState('rendaVitalicia');
   const [valorMeta, setValorMeta] = useState(10000);
+  const usuarioAutorizado = Boolean(
+    usuario?.email && ALLOWED_EMAILS.includes(usuario.email.toLowerCase())
+  );
+  const usuarioUid = usuario?.uid ?? null;
+
+  useEffect(() => {
+    let ativo = true;
+    const unsubscribe = onAuthStateChanged(
+      auth,
+      (user) => {
+        if (!ativo) return;
+        setUsuario(user);
+        setAuthCarregando(false);
+        if (user) setErroAuth('');
+      },
+      (error) => {
+        console.error('Não foi possível validar a sessão do Firebase.', error);
+        if (!ativo) return;
+        setErroAuth('Não foi possível validar sua sessão. Tente novamente.');
+        setAuthCarregando(false);
+      }
+    );
+
+    getRedirectResult(auth).catch((error) => {
+      console.error('Não foi possível concluir o login com redirecionamento.', error);
+      if (ativo) setErroAuth('Não foi possível concluir o login com Google. Tente novamente.');
+    });
+
+    return () => {
+      ativo = false;
+      unsubscribe();
+    };
+  }, []);
+
+  const entrarComGoogle = async () => {
+    setEntrando(true);
+    setErroAuth('');
+    try {
+      await signInWithPopup(auth, googleProvider);
+    } catch (error) {
+      if (error.code === 'auth/popup-blocked') {
+        try {
+          await signInWithRedirect(auth, googleProvider);
+          return;
+        } catch (redirectError) {
+          console.error('Não foi possível iniciar o login com redirecionamento.', redirectError);
+          setErroAuth('Não foi possível abrir o login do Google. Verifique a conexão e tente novamente.');
+        }
+      } else {
+        console.error('Não foi possível entrar com Google.', error);
+        setErroAuth('Não foi possível entrar com Google. Tente novamente.');
+      }
+    } finally {
+      setEntrando(false);
+    }
+  };
+
+  const encerrarSessao = () => {
+    signOut(auth).catch((error) => {
+      console.error('Não foi possível encerrar a sessão do Firebase.', error);
+      setErroAuth('Não foi possível sair da conta. Tente novamente.');
+    });
+  };
 
   // Carregamento inicial e sincronização em tempo real com fallback local.
   useEffect(() => {
+    if (!usuarioAutorizado || !usuarioUid) {
+      return undefined;
+    }
+
     const referencia = doc(db, 'casal', 'financas_principais');
     let ativo = true;
 
@@ -286,6 +310,7 @@ export default function App() {
       setDados(local.dados);
       setAtivos(local.ativos);
       setFirebaseConectado(false);
+      setUidDadosCarregados(usuarioUid);
       setHidratado(true);
     };
 
@@ -304,6 +329,7 @@ export default function App() {
           setDados(estado.dados);
           setAtivos(estado.ativos);
           setFirebaseConectado(true);
+          setUidDadosCarregados(usuarioUid);
           setHidratado(true);
           return;
         }
@@ -313,6 +339,7 @@ export default function App() {
         setDados(local.dados);
         setAtivos(local.ativos);
         setFirebaseConectado(true);
+        setUidDadosCarregados(usuarioUid);
         setHidratado(true);
       },
       (error) => {
@@ -335,11 +362,11 @@ export default function App() {
       unsubscribe();
       window.removeEventListener('storage', listenerLocal);
     };
-  }, []);
+  }, [usuarioAutorizado, usuarioUid]);
 
   // Persiste alterações no Firestore e mantém uma cópia local de contingência.
   useEffect(() => {
-    if (!hidratado) return;
+    if (!usuarioAutorizado || !usuarioUid || uidDadosCarregados !== usuarioUid || !hidratado) return;
     const estado = { dados, ativos };
     const serializado = JSON.stringify(estado);
     if (estadoSincronizado.current === serializado) return;
@@ -352,7 +379,7 @@ export default function App() {
       console.error('Não foi possível salvar no Firestore; os dados locais foram mantidos.', error);
       setFirebaseConectado(false);
     });
-  }, [dados, ativos, hidratado, firebaseConectado]);
+  }, [dados, ativos, hidratado, firebaseConectado, usuarioAutorizado, usuarioUid, uidDadosCarregados]);
 
   // Busca cotações ao vivo na Brapi.dev
   const atualizarCotacoesB3 = async (tokenUsar = brapiToken) => {
@@ -497,62 +524,24 @@ export default function App() {
   const patrimonioPessoal = dados.reservaPicPay + fiisValorMercado + acoesValorMercado + dados.tesouroSaldo;
   const abaAtual = MENU_ITENS.find((m) => m.id === aba);
 
-  // Todos os cards e o gráfico usam o mesmo cenário calculado.
-  const simulacao = useMemo(
-    () => calcularSimulacao({
+  // Cards, gráfico e meta reversa compartilham um único resultado.
+  const simulacao = useMemo(() => {
+    const resultado = calcularSimulacao({
       patrimonioInicial: patrimonioPessoal,
-      aporteMensal: simAporte,
-      prazoAnos: simAnos,
-      taxaReal: simTaxaReal,
-    }),
-    [patrimonioPessoal, simAporte, simAnos, simTaxaReal]
-  );
-  const pontosSimulacaoAdiados = useDeferredValue(simulacao.pontos);
-  const calculadoraMeta = useMemo(() => {
-    const valorAlvo = Math.max(0, valorMeta);
-    const multiplicadorRenda = tipoMeta === 'rendaVitalicia'
-      ? TAXA_RENDA_VITALICIA
-      : FATOR_RENDA_MAIS;
-    const patrimonioAlvo = tipoMeta === 'patrimonio'
-      ? valorAlvo
-      : valorAlvo / multiplicadorRenda;
-    const taxaMensal = calcularTaxaMensal(simTaxaReal);
-    const mesesNoPrazo = simulacao.prazoAnos * 12;
-    const fatorPrazo = Math.pow(1 + taxaMensal, mesesNoPrazo);
-    let aporteNecessario;
-
-    if (patrimonioPessoal * fatorPrazo >= patrimonioAlvo) {
-      aporteNecessario = 0;
-    } else if (taxaMensal === 0) {
-      aporteNecessario = (patrimonioAlvo - patrimonioPessoal) / mesesNoPrazo;
-    } else {
-      aporteNecessario =
-        ((patrimonioAlvo - patrimonioPessoal * fatorPrazo) * taxaMensal) / (fatorPrazo - 1);
-    }
-
-    let mesesAteAlvo;
-    if (patrimonioAlvo <= patrimonioPessoal) {
-      mesesAteAlvo = 0;
-    } else if (simulacao.aporteMensal <= 0) {
-      mesesAteAlvo = taxaMensal > 0 && patrimonioPessoal > 0
-        ? Math.log(patrimonioAlvo / patrimonioPessoal) / Math.log(1 + taxaMensal)
-        : Infinity;
-    } else if (taxaMensal === 0) {
-      mesesAteAlvo = (patrimonioAlvo - patrimonioPessoal) / simulacao.aporteMensal;
-    } else {
-      const base = patrimonioPessoal + simulacao.aporteMensal / taxaMensal;
-      const razao = (patrimonioAlvo + simulacao.aporteMensal / taxaMensal) / base;
-      mesesAteAlvo = base > 0 && razao > 0
-        ? Math.log(razao) / Math.log(1 + taxaMensal)
-        : Infinity;
-    }
-
-    return {
-      patrimonioAlvo,
-      aporteNecessario: Math.ceil(Math.max(0, aporteNecessario) * 100) / 100,
-      prazoComAporteAtual: formatarPrazoMeses(mesesAteAlvo),
-    };
-  }, [patrimonioPessoal, simTaxaReal, simulacao.aporteMensal, simulacao.prazoAnos, tipoMeta, valorMeta]);
+      aporteMensal: aporteSimulador,
+      prazoAnos: prazoSimulador,
+      taxaReal,
+    });
+    const meta = calcularMetaReversa({
+      patrimonioInicial: resultado.patrimonioInicial,
+      aporteMensal: resultado.aporteMensal,
+      prazoAnos: resultado.prazoAnos,
+      taxaReal,
+      tipoMeta,
+      valorMeta,
+    });
+    return { ...resultado, meta };
+  }, [patrimonioPessoal, aporteSimulador, prazoSimulador, taxaReal, tipoMeta, valorMeta]);
 
   const alocacaoData = [
     { name: 'Tesouro Renda+', value: 60, valorMes: Math.round(dados.aporteMensalBase * 0.6), color: '#10B981' },
@@ -664,6 +653,51 @@ export default function App() {
     }));
   };
 
+  if (authCarregando || (usuarioAutorizado && (uidDadosCarregados !== usuarioUid || !hidratado))) {
+    return (
+      <div className="min-h-screen bg-[#070D19] text-slate-100 flex items-center justify-center">
+        <div className="flex items-center gap-3 text-sm text-slate-300">
+          <LoaderCircle className="h-5 w-5 animate-spin text-emerald-400" />
+          {authCarregando ? 'Validando sessão...' : 'Carregando suas finanças...'}
+        </div>
+      </div>
+    );
+  }
+
+  if (!usuarioAutorizado) {
+    return (
+      <div className="min-h-screen bg-[#070D19] px-5 text-slate-100 flex items-center justify-center">
+        <div className="w-full max-w-md rounded-2xl border border-slate-800 bg-[#0B1221] p-8 text-center shadow-2xl">
+          <div className="mx-auto mb-5 flex h-14 w-14 items-center justify-center rounded-full border border-emerald-500/40 bg-emerald-500/15 text-lg font-bold text-emerald-400">
+            MJ
+          </div>
+          <h1 className="text-xl font-bold text-white">Finanças Casal • Márcio e Joélia</h1>
+          <p className="mt-2 text-sm text-slate-400">
+            {usuario ? 'Acesso restrito a Márcio e Joélia' : 'Entre com uma das contas Google autorizadas.'}
+          </p>
+          {erroAuth && <p role="alert" className="mt-4 text-sm text-rose-300">{erroAuth}</p>}
+          {usuario ? (
+            <button
+              onClick={encerrarSessao}
+              className="mt-6 w-full rounded-xl bg-emerald-500 px-4 py-3 text-sm font-bold text-slate-950 transition hover:bg-emerald-400"
+            >
+              Trocar conta
+            </button>
+          ) : (
+            <button
+              onClick={entrarComGoogle}
+              disabled={entrando}
+              className="mt-6 flex w-full items-center justify-center gap-2 rounded-xl bg-emerald-500 px-4 py-3 text-sm font-bold text-slate-950 transition hover:bg-emerald-400 disabled:cursor-wait disabled:opacity-60"
+            >
+              {entrando && <LoaderCircle className="h-4 w-4 animate-spin" />}
+              {entrando ? 'Conectando...' : 'Entrar com Google'}
+            </button>
+          )}
+        </div>
+      </div>
+    );
+  }
+
   return (
     <div className="min-h-screen w-full bg-[#070D19] text-slate-100 flex font-sans">
       {/* MENU LATERAL (COMPUTADOR - TELA CHEIA) */}
@@ -722,9 +756,18 @@ export default function App() {
               <p className="text-xs text-slate-400">{abaAtual?.titulo}</p>
             </div>
           </div>
-          <span className="text-[11px] px-2.5 py-1 rounded-full bg-emerald-500/15 text-emerald-400 border border-emerald-500/30 font-medium">
-            {ultimaSync ? `B3 ${ultimaSync}` : 'PWA Pronto'}
-          </span>
+          <div className="flex items-center gap-2">
+            <span className={`text-[11px] px-2.5 py-1 rounded-full border font-medium ${firebaseConectado ? 'bg-emerald-500/15 text-emerald-400 border-emerald-500/30' : 'bg-amber-500/10 text-amber-300 border-amber-500/30'}`}>
+              {firebaseConectado ? 'Nuvem OK' : 'Offline'}
+            </span>
+            <button
+              onClick={encerrarSessao}
+              aria-label="Sair da conta"
+              className="rounded-lg p-2 text-slate-400 transition hover:bg-slate-800 hover:text-white"
+            >
+              <LogOut className="h-4 w-4" />
+            </button>
+          </div>
         </header>
 
         {/* Topo Desktop */}
@@ -750,204 +793,41 @@ export default function App() {
             >
               <Plus className="w-4 h-4" /> Atribuir
             </button>
+            <button
+              onClick={encerrarSessao}
+              className="flex items-center gap-1.5 rounded-xl border border-slate-700 px-3 py-2 text-xs font-semibold text-slate-300 transition hover:border-slate-500 hover:text-white"
+            >
+              <LogOut className="h-4 w-4" /> Sair
+            </button>
           </div>
         </header>
 
         {/* Conteúdo das Abas */}
         <main className="flex-1 p-5 lg:p-8 pb-32 lg:pb-10 max-w-7xl w-full mx-auto space-y-6">
-          {/* ABA 1: INÍCIO */}
           {aba === 'inicio' && (
-            <>
-              <div className="grid grid-cols-1 lg:grid-cols-3 gap-5">
-                <div className="lg:col-span-2 bg-slate-900/80 border border-slate-800 rounded-2xl p-6 flex flex-col justify-between">
-                  <div className="flex justify-between items-start mb-3">
-                    <div>
-                      <p className="text-xs text-slate-400 uppercase tracking-wider">Orçamento da Casa (Cartões 1, 2 e 3)</p>
-                      <p className="text-4xl font-bold text-white mt-1">{formatBRL(gastoCasaTotal)}</p>
-                    </div>
-                    <span className={`text-xs px-3 py-1 rounded-full font-medium ${gastoCasaTotal <= dados.metaCasa ? 'bg-emerald-500/15 text-emerald-400' : 'bg-amber-500/15 text-amber-400'}`}>
-                      {gastoCasaTotal <= dados.metaCasa ? 'Dentro da meta' : 'Acima da meta'}
-                    </span>
-                  </div>
-                  <div>
-                    <div className="w-full h-3 bg-slate-800 rounded-full overflow-hidden mt-3">
-                      <div
-                        className="h-full bg-gradient-to-r from-emerald-500 to-amber-400 rounded-full transition-all"
-                        style={{ width: `${Math.min(100, (gastoCasaTotal / dados.metaCasa) * 100)}%` }}
-                      />
-                    </div>
-                    <div className="flex justify-between text-xs text-slate-400 mt-2">
-                      <span>Folga restante: {formatBRL(Math.max(0, dados.metaCasa - gastoCasaTotal))}</span>
-                      <span>Meta mensal: {formatBRL(dados.metaCasa)}</span>
-                    </div>
-                  </div>
-                </div>
-
-                <div
-                  onClick={() => setAba('radar')}
-                  className="cursor-pointer bg-slate-900/80 border border-emerald-500/30 hover:border-emerald-400 rounded-2xl p-6 flex flex-col justify-between transition"
-                >
-                  <div>
-                    <p className="text-xs text-emerald-400 uppercase tracking-wider font-medium flex items-center gap-1.5">
-                      <Sparkles className="w-3.5 h-3.5" /> Melhor Oportunidade Hoje
-                    </p>
-                    <p className="text-3xl font-bold text-white mt-2">
-                      {ativosAnalisados[0]?.ticker} • {formatBRL(ativosAnalisados[0]?.preco)}
-                    </p>
-                    <p className="text-xs text-slate-400 mt-1">
-                      Nota {ativosAnalisados[0]?.score}/100 • DY {ativosAnalisados[0]?.dyAnual}% a.a.
-                    </p>
-                  </div>
-                  <div className="mt-4 pt-3 border-t border-slate-800 flex justify-between text-xs">
-                    <span className="text-slate-400">Abrir Radar B3</span>
-                    <span className="font-bold text-emerald-400">Ver ranking completo →</span>
-                  </div>
-                </div>
-              </div>
-
-              <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
-                <div onClick={() => setAba('doceria')} className="cursor-pointer bg-slate-900/80 border border-slate-800 hover:border-emerald-500/40 rounded-2xl p-5 transition">
-                  <Store className="w-6 h-6 text-amber-400 mb-3" />
-                  <p className="text-xs text-slate-400">JM Docinhos</p>
-                  <p className="text-xl font-bold text-white mt-1">{formatBRL(dados.doceriaSaldo)}</p>
-                  <p className="text-xs text-emerald-400 mt-1">110% CDI • PicPay</p>
-                </div>
-
-                <div onClick={() => setAba('investir')} className="cursor-pointer bg-slate-900/80 border border-slate-800 hover:border-emerald-500/40 rounded-2xl p-5 transition">
-                  <ShieldCheck className="w-6 h-6 text-emerald-400 mb-3" />
-                  <p className="text-xs text-slate-400">Reserva PicPay</p>
-                  <p className="text-xl font-bold text-white mt-1">{formatBRL(dados.reservaPicPay)}</p>
-                  <p className="text-xs text-emerald-400 mt-1">121% CDI • Teto 10k</p>
-                </div>
-
-                <div onClick={() => setAba('investir')} className="cursor-pointer bg-slate-900/80 border border-slate-800 hover:border-emerald-500/40 rounded-2xl p-5 transition">
-                  <PiggyBank className="w-6 h-6 text-emerald-400 mb-3" />
-                  <p className="text-xs text-slate-400">Aporte Mensal</p>
-                  <p className="text-xl font-bold text-emerald-400 mt-1">{formatBRL(dados.aporteMensalBase)}</p>
-                  <p className="text-xs text-slate-400 mt-1">100% Reinvestido</p>
-                </div>
-
-                <div className="bg-slate-900/80 border border-slate-800 rounded-2xl p-5">
-                  <Wallet className="w-6 h-6 text-amber-400 mb-3" />
-                  <p className="text-xs text-slate-400">Renda Mensal</p>
-                  <p className="text-xl font-bold text-white mt-1">{formatBRL(dados.rendaMensal)}</p>
-                  <p className="text-xs text-slate-400 mt-1">Base do Casal</p>
-                </div>
-              </div>
-            </>
+            <InicioTab
+              dados={dados}
+              gastoCasaTotal={gastoCasaTotal}
+              ativosAnalisados={ativosAnalisados}
+              onAbrirAba={setAba}
+            />
           )}
 
-          {/* ABA 2: MEUS 4 CARTÕES */}
           {aba === 'cartoes' && (
-            <>
-              <div className="flex flex-wrap justify-between items-center gap-3">
-                <p className="text-sm text-slate-400">Clique em qualquer cartão para lançar um novo gasto.</p>
-                <div className="flex flex-wrap gap-2">
-                  <button
-                    onClick={zerarFaturas}
-                    className="px-4 py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 font-semibold text-xs flex items-center gap-2 transition cursor-pointer"
-                  >
-                    <RotateCcw className="w-4 h-4" /> Zerar Faturas (Novo Mês)
-                  </button>
-                  <button
-                    onClick={() => setModalAcerto(true)}
-                    className="px-4 py-2.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold text-xs flex items-center gap-2 transition shadow-lg shadow-emerald-500/20 cursor-pointer"
-                  >
-                    <ArrowRightLeft className="w-4 h-4" /> Acerto Interno JM Docinhos
-                  </button>
-                </div>
-              </div>
-
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                {dados.cartoes.map((c) => (
-                  <div
-                    key={c.id}
-                    onClick={() => setModalCartao(c)}
-                    className="cursor-pointer bg-slate-900/80 border border-slate-800 hover:border-emerald-500/50 rounded-2xl p-5 transition"
-                  >
-                    <div className="flex justify-between items-center mb-2">
-                      <span className="font-semibold text-base text-white">{c.nome}</span>
-                      <span className="text-xs px-3 py-1 rounded-full bg-slate-800 text-amber-300 border border-slate-700">
-                        {c.tag}
-                      </span>
-                    </div>
-                    <div className="flex justify-between items-baseline mt-3">
-                      <p className="text-3xl font-bold text-white">{formatBRL(c.gasto)}</p>
-                      <p className="text-xs text-slate-400">Meta: {formatBRL(c.meta)}</p>
-                    </div>
-                    <div className="w-full h-2.5 bg-slate-800 rounded-full overflow-hidden mt-3">
-                      <div
-                        className={`h-full bg-gradient-to-r ${c.cor} rounded-full transition-all`}
-                        style={{ width: `${Math.min(100, (c.gasto / c.meta) * 100)}%` }}
-                      />
-                    </div>
-                  </div>
-                ))}
-              </div>
-            </>
+            <CartoesTab
+              dados={dados}
+              onZerarFaturas={zerarFaturas}
+              onAbrirAcerto={() => setModalAcerto(true)}
+              onSelecionarCartao={setModalCartao}
+            />
           )}
 
-          {/* ABA 3: JM DOCINHOS & OBRA */}
           {aba === 'doceria' && (
-            <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-              <div className="space-y-4">
-                <div className="bg-slate-900/80 border border-slate-800 rounded-2xl p-6">
-                  <p className="text-xs text-amber-400 font-medium">Cofrinho PicPay • 110% CDI</p>
-                  <p className="text-3xl font-bold text-white mt-1">{formatBRL(dados.doceriaSaldo)}</p>
-                  <div className="w-full h-2.5 bg-slate-800 rounded-full overflow-hidden mt-4">
-                    <div
-                      className="h-full bg-gradient-to-r from-emerald-500 to-amber-400 rounded-full"
-                      style={{ width: `${Math.min(100, (dados.doceriaSaldo / dados.doceriaTeto) * 100)}%` }}
-                    />
-                  </div>
-                  <div className="flex justify-between text-xs text-slate-400 mt-2">
-                    <span>Livre: {formatBRL(dados.doceriaTeto - dados.doceriaSaldo)}</span>
-                    <span>Teto: {formatBRL(dados.doceriaTeto)}</span>
-                  </div>
-                </div>
-
-                <div className="bg-slate-900/80 border border-slate-800 rounded-2xl p-5 flex justify-between items-center">
-                  <div>
-                    <p className="text-xs text-slate-400">Fundo Obra / Casa</p>
-                    <p className="text-xl font-bold text-white mt-0.5">{formatBRL(dados.fundoObra)}</p>
-                  </div>
-                  <span className="text-xs px-2.5 py-1 rounded-full bg-emerald-500/15 text-emerald-400">Protegido</span>
-                </div>
-
-                <button
-                  onClick={() => setModalDoceria(true)}
-                  className="w-full py-3.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold text-sm flex items-center justify-center gap-2 transition cursor-pointer"
-                >
-                  <Plus className="w-4 h-4" /> Lançar Venda ou Insumo
-                </button>
-              </div>
-
-              <div className="lg:col-span-2 bg-slate-900/80 border border-slate-800 rounded-2xl p-6 space-y-4">
-                <div className="flex justify-between items-center">
-                  <h3 className="text-base font-bold text-white">Extrato JM Docinhos</h3>
-                  <span className="text-xs text-slate-400">{dados.movimentosDoceria.length} lançamentos</span>
-                </div>
-                <div className="space-y-2.5">
-                  {dados.movimentosDoceria.map((m) => (
-                    <div key={m.id} className="bg-slate-950/60 border border-slate-800/80 rounded-xl p-4 flex justify-between items-center">
-                      <span className="text-sm text-slate-200">{m.desc}</span>
-                      <div className="flex items-center gap-4">
-                        <span className={`text-sm font-bold ${m.tipo === 'entrada' ? 'text-emerald-400' : 'text-rose-400'}`}>
-                          {m.tipo === 'entrada' ? '+' : '-'} {formatBRL(m.valor)}
-                        </span>
-                        <button
-                          onClick={() => removerMovimentoDoceria(m)}
-                          title="Excluir lançamento"
-                          className="text-slate-500 hover:text-rose-400 transition cursor-pointer"
-                        >
-                          <Trash2 className="w-4 h-4" />
-                        </button>
-                      </div>
-                    </div>
-                  ))}
-                </div>
-              </div>
-            </div>
+            <DoceriaTab
+              dados={dados}
+              onAbrirLancamento={() => setModalDoceria(true)}
+              onRemoverMovimento={removerMovimentoDoceria}
+            />
           )}
 
           {/* ABA 4: RENDA FUTURA + SIMULADOR */}
@@ -1035,7 +915,7 @@ export default function App() {
                         </div>
                         <input
                           type="range" min="500" max="6000" step="1"
-                          value={simAporte} onChange={(e) => setSimAporte(Number(e.target.value))}
+                          value={aporteSimulador} onChange={(e) => setAporteSimulador(Number(e.target.value))}
                           className="w-full accent-emerald-500 cursor-pointer"
                         />
                       </div>
@@ -1046,7 +926,7 @@ export default function App() {
                         </div>
                         <input
                           type="range" min="5" max="30" step="1"
-                          value={simAnos} onChange={(e) => setSimAnos(Number(e.target.value))}
+                          value={prazoSimulador} onChange={(e) => setPrazoSimulador(Number(e.target.value))}
                           className="w-full accent-amber-400 cursor-pointer"
                         />
                       </div>
@@ -1067,7 +947,7 @@ export default function App() {
                   </div>
 
                   <div className="lg:col-span-2 h-72 w-full min-w-0">
-                    <SimulacaoChart data={pontosSimulacaoAdiados} />
+                    <SimulacaoChart data={simulacao.serieAnual} />
                   </div>
                 </div>
 
@@ -1134,7 +1014,7 @@ export default function App() {
                       />
                     </div>
                     <p className="text-[11px] text-slate-500">
-                      Patrimônio necessário: {formatBRL(calculadoraMeta.patrimonioAlvo)}
+                      Patrimônio necessário: {formatBRL(simulacao.meta.patrimonioAlvo)}
                     </p>
                   </div>
 
@@ -1143,7 +1023,7 @@ export default function App() {
                       Aporte mensal necessário em {simulacao.prazoAnos} anos
                     </p>
                     <p className="mt-1 text-2xl font-bold text-emerald-300">
-                      {formatBRL(calculadoraMeta.aporteNecessario)}
+                      {formatBRL(simulacao.meta.aporteNecessario)}
                     </p>
                   </div>
 
@@ -1152,7 +1032,7 @@ export default function App() {
                       Prazo com aporte atual de {formatBRL(simulacao.aporteMensal)}/mês
                     </p>
                     <p className="mt-1 text-lg font-bold text-amber-300">
-                      {calculadoraMeta.prazoComAporteAtual}
+                      {simulacao.meta.prazoComAporteAtual}
                     </p>
                   </div>
                 </div>
