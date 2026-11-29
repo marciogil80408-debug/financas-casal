@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo, useRef } from 'react';
+import React, { useState, useEffect, useMemo, useRef, useDeferredValue } from 'react';
 import {
   Home, CreditCard, Store, TrendingUp, Sparkles, Plus, ArrowRightLeft,
   Wallet, PiggyBank, ShieldCheck, Sliders, X, CheckCircle2, RotateCcw,
@@ -8,7 +8,7 @@ import { doc, onSnapshot, setDoc } from 'firebase/firestore';
 import { db } from './firebase';
 import {
   PieChart, Pie, Cell, ResponsiveContainer, AreaChart, Area,
-  XAxis, YAxis, Tooltip, CartesianGrid
+  XAxis, YAxis, Tooltip, CartesianGrid, Legend
 } from 'recharts';
 
 const formatBRL = (val) =>
@@ -85,6 +85,99 @@ const MENU_ITENS = [
   { id: 'investir', label: 'Investir', titulo: 'Renda Futura & Simulador', icon: TrendingUp },
   { id: 'radar', label: 'Radar B3', titulo: 'Radar de Oportunidades (B3)', icon: Sparkles },
 ];
+
+const SimulacaoTooltip = ({ active, payload }) => {
+  if (!active || !payload?.length) return null;
+
+  const { ano, patrimonio, aportado, juros } = payload[0].payload;
+  const itens = [
+    { nome: 'Patrimônio Total', valor: patrimonio, cor: 'bg-emerald-400' },
+    { nome: 'Total Aportado', valor: aportado, cor: 'bg-amber-400' },
+    { nome: 'Juros Acumulados', valor: juros, cor: 'bg-sky-400' },
+  ];
+
+  return (
+    <div className="min-w-52 rounded-xl border border-slate-700 bg-slate-950/95 p-3 shadow-xl">
+      <p className="mb-2 text-xs font-semibold text-slate-300">Ano {ano}</p>
+      <div className="space-y-1.5">
+        {itens.map((item) => (
+          <div key={item.nome} className="flex items-center justify-between gap-4 text-xs">
+            <span className="flex items-center gap-2 text-slate-400">
+              <span className={`h-2 w-2 rounded-full ${item.cor}`} />
+              {item.nome}
+            </span>
+            <span className="font-semibold text-white">{formatBRL(item.valor)}</span>
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+};
+
+const SimulacaoChart = React.memo(function SimulacaoChart({ data }) {
+  const anoFinal = data[data.length - 1]?.ano ?? 0;
+
+  return (
+    <ResponsiveContainer width="100%" height="100%" debounce={80}>
+      <AreaChart data={data} margin={{ top: 8, right: 8, left: 0, bottom: 4 }}>
+        <defs>
+          <linearGradient id="corPatrimonio" x1="0" y1="0" x2="0" y2="1">
+            <stop offset="5%" stopColor="#10B981" stopOpacity={0.45} />
+            <stop offset="95%" stopColor="#10B981" stopOpacity={0} />
+          </linearGradient>
+        </defs>
+        <CartesianGrid strokeDasharray="3 3" stroke="#1e293b" />
+        <XAxis
+          dataKey="ano"
+          type="number"
+          domain={[0, anoFinal]}
+          ticks={data.map((ponto) => ponto.ano)}
+          tickFormatter={(ano) => `${ano}a`}
+          interval="preserveStartEnd"
+          minTickGap={16}
+          stroke="#64748b"
+          fontSize={11}
+          tickMargin={8}
+        />
+        <YAxis
+          stroke="#64748b"
+          fontSize={11}
+          tickFormatter={(valor) => `R$${Math.round(valor / 1000)}k`}
+          width={52}
+        />
+        <Tooltip content={<SimulacaoTooltip />} />
+        <Legend
+          align="right"
+          verticalAlign="top"
+          height={32}
+          iconType="circle"
+          wrapperStyle={{ fontSize: '11px' }}
+        />
+        <Area
+          type="monotone"
+          dataKey="patrimonio"
+          name="Patrimônio Total"
+          stroke="#10B981"
+          strokeWidth={3}
+          fill="url(#corPatrimonio)"
+          activeDot={{ r: 4, strokeWidth: 0 }}
+          isAnimationActive={false}
+        />
+        <Area
+          type="monotone"
+          dataKey="aportado"
+          name="Total Aportado"
+          stroke="#EAB308"
+          strokeWidth={2}
+          fill="transparent"
+          strokeDasharray="6 5"
+          activeDot={{ r: 3, strokeWidth: 0 }}
+          isAnimationActive={false}
+        />
+      </AreaChart>
+    </ResponsiveContainer>
+  );
+});
 
 export default function App() {
   const [aba, setAba] = useState('inicio');
@@ -353,25 +446,31 @@ export default function App() {
     const taxaMensal = Math.pow(1 + simTaxaReal / 100, 1 / 12) - 1;
     const pontos = [];
     let saldo = patrimonioPessoal;
-    let bolso = patrimonioPessoal;
+    let aportado = 0;
 
     for (let ano = 0; ano <= simAnos; ano++) {
-      pontos.push({ ano: `${ano}a`, patrimonio: Math.round(saldo), bolso: Math.round(bolso) });
+      pontos.push({
+        ano,
+        patrimonio: Math.round(saldo),
+        aportado: Math.round(aportado),
+        juros: Math.max(0, Math.round(saldo - patrimonioPessoal - aportado)),
+      });
       for (let m = 0; m < 12; m++) {
         saldo = saldo * (1 + taxaMensal) + simAporte;
-        bolso += simAporte;
+        aportado += simAporte;
       }
     }
     const final = pontos[pontos.length - 1];
     return {
       pontos,
       patrimonioFinal: final.patrimonio,
-      totalBolso: final.bolso,
-      totalJuros: Math.max(0, final.patrimonio - final.bolso),
+      totalBolso: Math.round(patrimonioPessoal + final.aportado),
+      totalJuros: final.juros,
       rendaVitalicia: Math.round(final.patrimonio * 0.0055),
       rendaTesouro: Math.round((final.patrimonio / 240) * 1.8),
     };
   }, [patrimonioPessoal, simAporte, simAnos, simTaxaReal]);
+  const pontosSimulacaoAdiados = useDeferredValue(simulacao.pontos);
 
   const alocacaoData = [
     { name: 'Tesouro Renda+', value: 60, valorMes: Math.round(dados.aporteMensalBase * 0.6), color: '#10B981' },
@@ -885,26 +984,8 @@ export default function App() {
                     </div>
                   </div>
 
-                  <div className="lg:col-span-2 h-72 w-full">
-                    <ResponsiveContainer width="100%" height="100%">
-                      <AreaChart data={simulacao.pontos}>
-                        <defs>
-                          <linearGradient id="corPatrimonio" x1="0" y1="0" x2="0" y2="1">
-                            <stop offset="5%" stopColor="#10B981" stopOpacity={0.45} />
-                            <stop offset="95%" stopColor="#10B981" stopOpacity={0} />
-                          </linearGradient>
-                        </defs>
-                        <CartesianGrid strokeDasharray="3 3" stroke="#1e293b" />
-                        <XAxis dataKey="ano" stroke="#64748b" fontSize={12} />
-                        <YAxis stroke="#64748b" fontSize={11} tickFormatter={(v) => `R$${Math.round(v / 1000)}k`} />
-                        <Tooltip
-                          contentStyle={{ backgroundColor: '#0f172a', borderColor: '#334155', borderRadius: '10px', fontSize: '13px' }}
-                          formatter={(value) => formatBRL(value)}
-                        />
-                        <Area type="monotone" dataKey="patrimonio" name="Patrimônio Total" stroke="#10B981" strokeWidth={2.5} fill="url(#corPatrimonio)" />
-                        <Area type="monotone" dataKey="bolso" name="Saiu do Bolso" stroke="#EAB308" strokeWidth={2} fill="transparent" strokeDasharray="5 5" />
-                      </AreaChart>
-                    </ResponsiveContainer>
+                  <div className="lg:col-span-2 h-72 w-full min-w-0">
+                    <SimulacaoChart data={pontosSimulacaoAdiados} />
                   </div>
                 </div>
               </div>
