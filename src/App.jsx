@@ -8,7 +8,13 @@ import {
   getRedirectResult, onAuthStateChanged, signInWithPopup, signInWithRedirect, signOut
 } from 'firebase/auth';
 import { auth, db, googleProvider } from './firebase';
-import { calcularMetaReversa, calcularSimulacao, formatBRL } from './utils/simulacao';
+import {
+  calcularMetaReversa,
+  calcularNivelRiqueza,
+  calcularSimulacao,
+  formatBRL,
+  obterMetasAlocacaoNivel,
+} from './utils/simulacao';
 import InicioTab from './components/InicioTab';
 import CartoesTab from './components/CartoesTab';
 import DoceriaTab from './components/DoceriaTab';
@@ -53,8 +59,15 @@ const INITIAL_DATA = {
   metaCasa: 8000,
   reservaPicPay: 10010.09,
   tesouroSaldo: 0,
+  exteriorSaldo: 0,
+  criptoSaldo: 0,
   aporteMensalBase: 2123.5,
-  metasAlocacao: { tesouro: 60, fiis: 25, acoes: 15 },
+  metasAlocacao: { tesouro: 60, fiis: 25, acoes: 15, exterior: 0, cripto: 0 },
+  metasAlocacaoCustomizadas: false,
+  metasAlocacaoClasses: null,
+  modoLivreInvestimentos: false,
+  selicAtual: 13.75,
+  ipca12m: 4.8,
   nubankSaldo: 1100,
   nubankDestino: 'folga',
   mercadoPagoSaldo: 0,
@@ -187,18 +200,50 @@ const normalizarDados = (dados) => {
     ...INITIAL_DATA.metasAlocacao,
     ...(dadosComPadrao.metasAlocacao || {}),
   };
-  const metasValidas = ['tesouro', 'fiis', 'acoes'].every((chave) => (
+  const classesMetas = ['tesouro', 'fiis', 'acoes', 'exterior', 'cripto'];
+  const metasValidas = classesMetas.every((chave) => (
     Number.isFinite(Number(metasAlocacao[chave])) &&
     Number(metasAlocacao[chave]) >= 0 &&
     Number(metasAlocacao[chave]) <= 100
   )) && Math.round(
-    (Number(metasAlocacao.tesouro) + Number(metasAlocacao.fiis) + Number(metasAlocacao.acoes)) * 100
+    classesMetas.reduce((total, chave) => total + Number(metasAlocacao[chave]), 0) * 100
   ) === 10000;
+  const metasAlocacaoCustomizadas = typeof dados?.metasAlocacaoCustomizadas === 'boolean'
+    ? dados.metasAlocacaoCustomizadas
+    : metasValidas && (
+      Number(metasAlocacao.tesouro) !== 60 ||
+      Number(metasAlocacao.fiis) !== 25 ||
+      Number(metasAlocacao.acoes) !== 15 ||
+      Number(metasAlocacao.exterior) !== 0 ||
+      Number(metasAlocacao.cripto) !== 0
+    );
+  const metasAlocacaoClasses = Array.isArray(dados?.metasAlocacaoClasses)
+    ? dados.metasAlocacaoClasses.filter((classe) => (
+      ['tesouro', 'fiis', 'acoes', 'exterior', 'cripto'].includes(classe)
+    ))
+    : null;
+  const saldoInvestimentoSeguro = (valor, fallback = 0) => (
+    valor !== null && valor !== '' && Number.isFinite(Number(valor)) && Number(valor) >= 0
+      ? Number(valor)
+      : fallback
+  );
+  const selicAtual = saldoInvestimentoSeguro(dadosComPadrao.selicAtual, INITIAL_DATA.selicAtual);
+  const ipca12m = saldoInvestimentoSeguro(dadosComPadrao.ipca12m, INITIAL_DATA.ipca12m);
 
   return {
     ...dadosComPadrao,
     doceriaSaldo,
     reservaPicPay: saldoPicPay121,
+    aporteMensalBase: saldoInvestimentoSeguro(
+      dadosComPadrao.aporteMensalBase,
+      INITIAL_DATA.aporteMensalBase
+    ),
+    tesouroSaldo: saldoInvestimentoSeguro(dadosComPadrao.tesouroSaldo),
+    exteriorSaldo: saldoInvestimentoSeguro(dadosComPadrao.exteriorSaldo),
+    criptoSaldo: saldoInvestimentoSeguro(dadosComPadrao.criptoSaldo),
+    selicAtual,
+    ipca12m,
+    modoLivreInvestimentos: dadosComPadrao.modoLivreInvestimentos === true,
     contas,
     cartoes: cartoes.map((cartao, indice) => {
       const padrao = INITIAL_DATA.cartoes[indice] || {};
@@ -330,8 +375,12 @@ const normalizarDados = (dados) => {
         tesouro: Number(metasAlocacao.tesouro),
         fiis: Number(metasAlocacao.fiis),
         acoes: Number(metasAlocacao.acoes),
+        exterior: Number(metasAlocacao.exterior),
+        cripto: Number(metasAlocacao.cripto),
       }
       : INITIAL_DATA.metasAlocacao,
+    metasAlocacaoCustomizadas,
+    metasAlocacaoClasses,
     nubankSaldo: saldoNubankMarcio + saldoNubankJoelia,
     nubankDestino: ['folga', 'aportar'].includes(dadosComPadrao.nubankDestino)
       ? dadosComPadrao.nubankDestino
@@ -360,6 +409,22 @@ const MENU_ITENS = [
   { id: 'investir', label: 'Investir', titulo: 'Renda Futura e Simulador', icon: TrendingUp },
   { id: 'radar', label: 'Radar B3', titulo: 'Radar de Oportunidades (B3)', icon: Sparkles },
 ];
+
+const CLASSES_INVESTIMENTO = ['tesouro', 'fiis', 'acoes', 'exterior', 'cripto'];
+const CORES_CLASSES_INVESTIMENTO = {
+  tesouro: '#10B981',
+  fiis: '#34D399',
+  acoes: '#EAB308',
+  exterior: '#38BDF8',
+  cripto: '#A78BFA',
+};
+const NOMES_CLASSES_INVESTIMENTO = {
+  tesouro: 'Tesouro Renda+ / IPCA+',
+  fiis: 'FIIs (B3)',
+  acoes: 'Ações (B3)',
+  exterior: 'Exterior / Dólar',
+  cripto: 'Criptomoedas',
+};
 
 export default function App() {
   const [aba, setAba] = useState('inicio');
@@ -407,7 +472,7 @@ export default function App() {
   const [tipoDoceria, setTipoDoceria] = useState('entrada');
 
   // Simulador Renda Futura
-  const [aporteSimulador, setAporteSimulador] = useState(2123);
+  const [aporteSimulador, setAporteSimulador] = useState(INITIAL_DATA.aporteMensalBase);
   const [prazoSimulador, setPrazoSimulador] = useState(20);
   const taxaReal = 6.8;
   const [tipoMeta, setTipoMeta] = useState('rendaVitalicia');
@@ -416,6 +481,11 @@ export default function App() {
     usuario?.email && ALLOWED_EMAILS.includes(usuario.email.toLowerCase())
   );
   const usuarioUid = usuario?.uid ?? null;
+
+  useEffect(() => {
+    const aportePadrao = Number(dados.aporteMensalBase);
+    if (Number.isFinite(aportePadrao) && aportePadrao >= 0) setAporteSimulador(aportePadrao);
+  }, [dados.aporteMensalBase]);
 
   useEffect(() => {
     let ativo = true;
@@ -821,7 +891,48 @@ export default function App() {
     (Number(dados.cartoes?.[1]?.gasto) || 0) +
     (Number(dados.cartoes?.[2]?.gasto) || 0);
   const saldoBancoInter = (Number(dados.tesouroSaldo) || 0) + fiisValorMercado + acoesValorMercado;
-  const patrimonioPessoal = dados.reservaPicPay + fiisValorMercado + acoesValorMercado + dados.tesouroSaldo;
+  const saldoNubankMarcio = Number(dados.contas?.nubankMarcio?.saldo) || 0;
+  const saldoNubankJoelia = Number(dados.contas?.nubankJoelia?.saldo) || 0;
+  const exteriorSaldo = Number(dados.exteriorSaldo) || 0;
+  const criptoSaldo = Number(dados.criptoSaldo) || 0;
+  const patrimonioCarteiraLongoPrazo = (Number(dados.tesouroSaldo) || 0) +
+    fiisValorMercado + acoesValorMercado + exteriorSaldo + criptoSaldo;
+  const patrimonioPessoal = (Number(dados.reservaPicPay) || 0) +
+    saldoNubankMarcio + saldoNubankJoelia + patrimonioCarteiraLongoPrazo;
+  const nivelRiqueza = calcularNivelRiqueza(patrimonioPessoal);
+  const modoLivreInvestimentos = dados.modoLivreInvestimentos === true;
+  const classesInvestimento = CLASSES_INVESTIMENTO;
+  const classesAtivas = classesInvestimento.filter((classe) => (
+    classe !== 'exterior' && classe !== 'cripto' ||
+    modoLivreInvestimentos ||
+    (classe === 'exterior' && nivelRiqueza.nivel >= 2) ||
+    (classe === 'cripto' && nivelRiqueza.nivel >= 3)
+  ));
+  const metasPadraoNivel = obterMetasAlocacaoNivel(
+    modoLivreInvestimentos ? Math.max(3, nivelRiqueza.nivel) : nivelRiqueza.nivel
+  );
+  const metasSalvas = dados.metasAlocacao || INITIAL_DATA.metasAlocacao;
+  const valoresMetaAtivos = classesAtivas.map((classe) => Number(metasSalvas[classe]));
+  const classesMetaSalvas = Array.isArray(dados.metasAlocacaoClasses)
+    ? dados.metasAlocacaoClasses
+    : !modoLivreInvestimentos && nivelRiqueza.nivel === 1
+      ? ['tesouro', 'fiis', 'acoes']
+      : [];
+  const assinaturaMetasCorresponde = classesMetaSalvas.length === classesAtivas.length &&
+    classesAtivas.every((classe, index) => classesMetaSalvas[index] === classe);
+  const metasSalvasValidas = dados.metasAlocacaoCustomizadas === true &&
+    assinaturaMetasCorresponde &&
+    valoresMetaAtivos.every((valor) => Number.isFinite(valor) && valor >= 0 && valor <= 100) &&
+    Math.round(valoresMetaAtivos.reduce((total, valor) => total + valor, 0) * 100) === 10000 &&
+    (!modoLivreInvestimentos || (
+      Number(metasSalvas.exterior) > 0 && Number(metasSalvas.cripto) > 0
+    ));
+  const metasNivel = Object.fromEntries(classesInvestimento.map((classe) => [
+    classe,
+    classesAtivas.includes(classe)
+      ? metasSalvasValidas ? Number(metasSalvas[classe]) : metasPadraoNivel[classe]
+      : 0,
+  ]));
   const abaAtual = MENU_ITENS.find((m) => m.id === aba);
 
   // Cards, gráfico e meta reversa compartilham um único resultado.
@@ -843,41 +954,31 @@ export default function App() {
     return { ...resultado, meta };
   }, [patrimonioPessoal, aporteSimulador, prazoSimulador, taxaReal, tipoMeta, valorMeta]);
 
-  const alocacaoData = [
-    { name: 'Tesouro Renda+', value: Number(dados.metasAlocacao?.tesouro ?? 60), valorMes: Math.round(dados.aporteMensalBase * Number(dados.metasAlocacao?.tesouro ?? 60) / 100), color: '#10B981' },
-    { name: 'FIIs (VGIR/MXRF/GARE)', value: Number(dados.metasAlocacao?.fiis ?? 25), valorMes: Math.round(dados.aporteMensalBase * Number(dados.metasAlocacao?.fiis ?? 25) / 100), color: '#34D399' },
-    { name: 'Ações Perenes', value: Number(dados.metasAlocacao?.acoes ?? 15), valorMes: Math.round(dados.aporteMensalBase * Number(dados.metasAlocacao?.acoes ?? 15) / 100), color: '#EAB308' },
-  ];
+  const alocacaoData = classesAtivas.map((classe) => ({
+    name: NOMES_CLASSES_INVESTIMENTO[classe],
+    value: metasNivel[classe],
+    valorMes: Math.round(dados.aporteMensalBase * metasNivel[classe] / 100),
+    color: CORES_CLASSES_INVESTIMENTO[classe],
+  })).filter((item) => item.value > 0);
 
   const rebalanceamento = useMemo(() => {
-    const metas = {
-      tesouro: Number(dados.metasAlocacao?.tesouro ?? 60),
-      fiis: Number(dados.metasAlocacao?.fiis ?? 25),
-      acoes: Number(dados.metasAlocacao?.acoes ?? 15),
-    };
-    const classes = [
-      {
-        id: 'tesouro',
-        nome: 'Tesouro / Renda Fixa',
-        metaPercentual: metas.tesouro,
-        valorAtual: Number(dados.tesouroSaldo) || 0,
-        cor: '#10B981',
-      },
-      {
-        id: 'fiis',
-        nome: 'FIIs',
-        metaPercentual: metas.fiis,
-        valorAtual: fiisValorMercado,
-        cor: '#34D399',
-      },
-      {
-        id: 'acoes',
-        nome: 'Ações Perenes',
-        metaPercentual: metas.acoes,
-        valorAtual: acoesValorMercado,
-        cor: '#EAB308',
-      },
-    ];
+    const metas = metasNivel;
+    const classes = classesInvestimento.map((id) => ({
+      id,
+      nome: NOMES_CLASSES_INVESTIMENTO[id],
+      metaPercentual: metas[id],
+      valorAtual: id === 'tesouro'
+        ? Number(dados.tesouroSaldo) || 0
+        : id === 'fiis'
+          ? fiisValorMercado
+          : id === 'acoes'
+            ? acoesValorMercado
+            : id === 'exterior'
+              ? exteriorSaldo
+              : criptoSaldo,
+      cor: CORES_CLASSES_INVESTIMENTO[id],
+      ativa: classesAtivas.includes(id),
+    }));
     const totalAtual = classes.reduce((total, classe) => total + classe.valorAtual, 0);
     const aporteMensal = Math.max(0, Number(aporteDoDia ?? dados.aporteMensalBase) || 0);
     const totalProjetado = totalAtual + aporteMensal;
@@ -905,17 +1006,24 @@ export default function App() {
         aporteSugerido: (alocacoesCentavos[index] || 0) / 100,
       })),
       melhoresOportunidades: {
-        fiis: ativosAnalisados.filter((ativo) => ativo.tipo === 'fiis'),
-        acoes: ativosAnalisados.filter((ativo) => ativo.tipo === 'acoes'),
+        fiis: ativosAnalisados
+          .filter((ativo) => ativo.tipo === 'fiis')
+          .sort((a, b) => (Number(b.margemSeguranca) || 0) - (Number(a.margemSeguranca) || 0)),
+        acoes: ativosAnalisados
+          .filter((ativo) => ativo.tipo === 'acoes')
+          .sort((a, b) => (Number(b.margemSeguranca) || 0) - (Number(a.margemSeguranca) || 0)),
       },
     };
   }, [
     aporteDoDia,
     dados.aporteMensalBase,
     dados.tesouroSaldo,
-    dados.metasAlocacao,
+    metasNivel,
+    classesAtivas,
     fiisValorMercado,
     acoesValorMercado,
+    exteriorSaldo,
+    criptoSaldo,
     ativosAnalisados,
   ]);
 
@@ -966,23 +1074,26 @@ export default function App() {
     const aporte = Number(valor);
     if (!Number.isFinite(aporte) || aporte < 0) return false;
     setAporteDoDia(aporte);
+    setAporteSimulador(aporte);
     setDados((prev) => ({ ...prev, aporteMensalBase: aporte }));
     return true;
   };
 
   const salvarMetasAlocacao = (metas) => {
-    const valores = ['tesouro', 'fiis', 'acoes'].map((classe) => Number(metas?.[classe]));
+    const valores = classesAtivas.map((classe) => Number(metas?.[classe]));
     if (
       valores.some((valor) => !Number.isFinite(valor) || valor < 0 || valor > 100) ||
       Math.round(valores.reduce((total, valor) => total + valor, 0) * 100) !== 10000
     ) return false;
+    const metasSalvas = Object.fromEntries(CLASSES_INVESTIMENTO.map((classe) => [
+      classe,
+      classesAtivas.includes(classe) ? Number(metas[classe]) : 0,
+    ]));
     setDados((prev) => ({
       ...prev,
-      metasAlocacao: {
-        tesouro: valores[0],
-        fiis: valores[1],
-        acoes: valores[2],
-      },
+      metasAlocacao: metasSalvas,
+      metasAlocacaoCustomizadas: true,
+      metasAlocacaoClasses: [...classesAtivas],
     }));
     return true;
   };
@@ -992,17 +1103,26 @@ export default function App() {
       .filter((compra) => (
         Number.isInteger(Number(compra.quantidade)) &&
         Number(compra.quantidade) > 0 &&
+        Number.isFinite(Number(compra.preco)) &&
         Number(compra.preco) > 0 &&
-        ativos.some((ativo) => ativo.ticker === compra.ticker)
+        ativos.some((ativo) => (
+          ativo.ticker === compra.ticker && ['fiis', 'acoes'].includes(ativo.tipo)
+        ))
       ));
-    const troco = (Array.isArray(plano?.compras) ? plano.compras : [])
-      .reduce((total, compra) => total + Math.max(0, Number(compra.troco) || 0), 0);
-    const valorTesouro = Math.max(0, Number(plano?.tesouro) || 0) + troco;
-
-    if (valorTesouro > 0) {
+    const valorPlanoSeguro = (valor) => (
+      Number.isFinite(Number(valor)) && Number(valor) >= 0 ? Number(valor) : 0
+    );
+    const valorTesouro = valorPlanoSeguro(plano?.tesouro);
+    const exteriorDesbloqueado = modoLivreInvestimentos || nivelRiqueza.nivel >= 2;
+    const criptoDesbloqueado = modoLivreInvestimentos || nivelRiqueza.nivel >= 3;
+    const valorExterior = exteriorDesbloqueado ? valorPlanoSeguro(plano?.exterior) : 0;
+    const valorCripto = criptoDesbloqueado ? valorPlanoSeguro(plano?.cripto) : 0;
+    if (valorTesouro > 0 || valorExterior > 0 || valorCripto > 0) {
       setDados((prev) => ({
         ...prev,
         tesouroSaldo: (Number(prev.tesouroSaldo) || 0) + valorTesouro,
+        exteriorSaldo: (Number(prev.exteriorSaldo) || 0) + valorExterior,
+        criptoSaldo: (Number(prev.criptoSaldo) || 0) + valorCripto,
       }));
     }
 
@@ -1023,6 +1143,30 @@ export default function App() {
         };
       }));
     }
+  };
+
+  const atualizarSaldoPilar = (campo, valor) => {
+    const saldo = Number(valor);
+    if (!Number.isFinite(saldo) || saldo < 0) return false;
+    const classe = campo === 'exteriorSaldo' ? 'exterior' : 'cripto';
+    const desbloqueado = modoLivreInvestimentos ||
+      (classe === 'exterior' && nivelRiqueza.nivel >= 2) ||
+      (classe === 'cripto' && nivelRiqueza.nivel >= 3);
+    if (!desbloqueado) return false;
+    setDados((prev) => ({ ...prev, [campo]: saldo }));
+    return true;
+  };
+
+  const atualizarTaxaEconomica = (campo, valor) => {
+    const taxa = Number(valor);
+    if (!Number.isFinite(taxa) || taxa < 0) return false;
+    if (!['selicAtual', 'ipca12m'].includes(campo)) return false;
+    setDados((prev) => ({ ...prev, [campo]: taxa }));
+    return true;
+  };
+
+  const atualizarModoLivreInvestimentos = (ativo) => {
+    setDados((prev) => ({ ...prev, modoLivreInvestimentos: ativo === true }));
   };
 
   const salvarCartao = (formulario) => {
@@ -1626,10 +1770,16 @@ export default function App() {
           {/* ABA 4: RENDA FUTURA + SIMULADOR */}
           {aba === 'investir' && (
             <InvestirTab
-              key={`${uidDadosCarregados}:${dados.aporteMensalBase}:${dados.metasAlocacao.tesouro}:${dados.metasAlocacao.fiis}:${dados.metasAlocacao.acoes}`}
+              key={`${uidDadosCarregados}:${dados.aporteMensalBase}:${JSON.stringify(dados.metasAlocacao)}:${dados.metasAlocacaoCustomizadas}:${dados.metasAlocacaoClasses?.join(',')}:${dados.exteriorSaldo}:${dados.criptoSaldo}:${dados.modoLivreInvestimentos}:${nivelRiqueza.nivel}`}
               data={{
                 dados,
                 patrimonioPessoal,
+                nivelRiqueza,
+                modoLivreInvestimentos,
+                exteriorSaldo,
+                criptoSaldo,
+                selicAtual: dados.selicAtual,
+                ipca12m: dados.ipca12m,
                 fiisValorMercado,
                 acoesValorMercado,
                 alocacaoData,
@@ -1651,6 +1801,9 @@ export default function App() {
                 onSalvarAportePadrao: salvarAportePadrao,
                 onSalvarMetasAlocacao: salvarMetasAlocacao,
                 onRegistrarCompras: registrarComprasRebalanceamento,
+                onAtualizarSaldoPilar: atualizarSaldoPilar,
+                onAtualizarTaxaEconomica: atualizarTaxaEconomica,
+                onAtualizarModoLivre: atualizarModoLivreInvestimentos,
               }}
             />
           )}

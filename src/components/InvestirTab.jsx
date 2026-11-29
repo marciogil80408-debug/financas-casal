@@ -1,10 +1,13 @@
-import { useState } from 'react';
-import { Plus, Save, ShoppingCart, Sliders, Sparkles, Target } from 'lucide-react';
+import { useEffect, useState } from 'react';
+import { Activity, Globe, Lock, Plus, Save, ShoppingCart, Sliders, Sparkles, Target, Unlock } from 'lucide-react';
 import {
   Area, AreaChart, Cell, CartesianGrid, Legend, Pie, PieChart,
   ResponsiveContainer, Tooltip, XAxis, YAxis
 } from 'recharts';
-import { formatBRL } from '../utils/simulacao';
+import {
+  calcularCDIBrutoEstimado,
+  formatBRL,
+} from '../utils/simulacao';
 
 const SimulacaoTooltip = ({ active, payload }) => {
   if (!active || !payload?.length) return null;
@@ -104,6 +107,12 @@ export default function InvestirTab({ data, actions }) {
   const {
     dados,
     patrimonioPessoal,
+    nivelRiqueza,
+    modoLivreInvestimentos,
+    exteriorSaldo,
+    criptoSaldo,
+    selicAtual,
+    ipca12m,
     fiisValorMercado,
     acoesValorMercado,
     alocacaoData,
@@ -113,7 +122,6 @@ export default function InvestirTab({ data, actions }) {
     tipoMeta,
     valorMeta,
     rebalanceamento,
-    ativosAnalisados,
   } = data;
   const {
     onAbrirAporte,
@@ -125,32 +133,50 @@ export default function InvestirTab({ data, actions }) {
     onSalvarAportePadrao,
     onSalvarMetasAlocacao,
     onRegistrarCompras,
+    onAtualizarSaldoPilar,
+    onAtualizarTaxaEconomica,
+    onAtualizarModoLivre,
   } = actions;
   const [aporteDiaInput, setAporteDiaInput] = useState(String(rebalanceamento.aporteMensal));
   const [modoRebalanceamento, setModoRebalanceamento] = useState('equilibrar');
   const [mensagemRegistro, setMensagemRegistro] = useState('');
   const [metasDraft, setMetasDraft] = useState(rebalanceamento.metas);
   const [erroMetas, setErroMetas] = useState('');
+  const [pilarInputs, setPilarInputs] = useState({
+    exterior: String(exteriorSaldo),
+    cripto: String(criptoSaldo),
+  });
+  const [selicInput, setSelicInput] = useState(String(selicAtual));
+  const [ipcaInput, setIpcaInput] = useState(String(ipca12m));
   const [ativosSelecionados, setAtivosSelecionados] = useState(() => new Set([
     rebalanceamento.melhoresOportunidades.fiis[0]?.ticker,
     rebalanceamento.melhoresOportunidades.acoes[0]?.ticker,
   ].filter(Boolean)));
+  useEffect(() => setSelicInput(String(selicAtual)), [selicAtual]);
+  useEffect(() => setIpcaInput(String(ipca12m)), [ipca12m]);
   const forcaDosJuros = simulacao.patrimonioFinal > 0
     ? simulacao.jurosAcumulados / simulacao.patrimonioFinal
     : 0;
+  const limiteAporteSimulador = Math.max(6000, Number(aporteSimulador) || 0);
   const formatarPercentual = (valor) => (
     `${new Intl.NumberFormat('pt-BR', { maximumFractionDigits: 1 }).format(valor)}%`
   );
   const aporteDiaNumerico = Number(aporteDiaInput.replace(',', '.'));
-  const aporteDiaValido = Number.isFinite(aporteDiaNumerico) && aporteDiaNumerico >= 0;
+  const aporteDiaValido = aporteDiaInput.trim() !== '' &&
+    Number.isFinite(aporteDiaNumerico) && aporteDiaNumerico >= 0;
   const classesRebalanceadas = (() => {
     if (modoRebalanceamento !== 'proporcaoFixa') return rebalanceamento.classes;
     const totalCentavos = Math.round(rebalanceamento.aporteMensal * 100);
     const valoresCentavos = rebalanceamento.classes.map((classe) => (
       Math.round(totalCentavos * classe.metaPercentual / 100)
     ));
-    const ultimoIndice = rebalanceamento.classes.length - 1;
-    valoresCentavos[ultimoIndice] += totalCentavos - valoresCentavos.reduce((total, valor) => total + valor, 0);
+    const indicesComMeta = rebalanceamento.classes
+      .map((classe, index) => classe.metaPercentual > 0 ? index : -1)
+      .filter((index) => index >= 0);
+    const ultimoIndice = indicesComMeta[indicesComMeta.length - 1];
+    if (ultimoIndice !== undefined) {
+      valoresCentavos[ultimoIndice] += totalCentavos - valoresCentavos.reduce((total, valor) => total + valor, 0);
+    }
     return rebalanceamento.classes.map((classe, index) => ({
       ...classe,
       aporteSugerido: valoresCentavos[index] / 100,
@@ -158,14 +184,19 @@ export default function InvestirTab({ data, actions }) {
   })();
   const classesPorId = Object.fromEntries(classesRebalanceadas.map((classe) => [classe.id, classe]));
   const comprasSugeridas = ['fiis', 'acoes'].flatMap((classeId) => {
-    const selecionados = ativosAnalisados.filter(
-      (ativo) => ativo.tipo === classeId && ativosSelecionados.has(ativo.ticker)
-    );
+    const selecionados = rebalanceamento.melhoresOportunidades[classeId]
+      .filter((ativo) => ativosSelecionados.has(ativo.ticker));
     if (!selecionados.length) return [];
-    const valorPorAtivo = (classesPorId[classeId]?.aporteSugerido || 0) / selecionados.length;
-    return selecionados.map((ativo) => {
+    const totalCentavos = Math.round((classesPorId[classeId]?.aporteSugerido || 0) * 100);
+    const somaPesos = selecionados.length * (selecionados.length + 1) / 2;
+    const alocacoesCentavos = selecionados.map((_, indice) => (
+      Math.floor(totalCentavos * (selecionados.length - indice) / somaPesos)
+    ));
+    alocacoesCentavos[0] += totalCentavos - alocacoesCentavos.reduce((total, valor) => total + valor, 0);
+    return selecionados.map((ativo, indice) => {
       const preco = Number(ativo.preco) || 0;
-      const quantidade = preco > 0 ? Math.floor(valorPorAtivo / preco) : 0;
+      const valorAtivo = alocacoesCentavos[indice] / 100;
+      const quantidade = preco > 0 ? Math.floor(valorAtivo / preco) : 0;
       const subtotal = quantidade * preco;
       return {
         id: ativo.ticker,
@@ -174,16 +205,45 @@ export default function InvestirTab({ data, actions }) {
         preco,
         quantidade,
         subtotal,
-        troco: Math.max(0, Number((valorPorAtivo - subtotal).toFixed(2))),
+        troco: Math.max(0, Number((valorAtivo - subtotal).toFixed(2))),
       };
     });
   });
   const valorSemAtivoSelecionado = ['fiis', 'acoes'].reduce((total, classeId) => (
-    total + (!ativosAnalisados.some(
+    total + (!rebalanceamento.melhoresOportunidades[classeId].some(
       (ativo) => ativo.tipo === classeId && ativosSelecionados.has(ativo.ticker)
     ) ? classesPorId[classeId]?.aporteSugerido || 0 : 0)
   ), 0);
-  const tesouroParaRegistro = (classesPorId.tesouro?.aporteSugerido || 0) + valorSemAtivoSelecionado;
+  const trocoCompras = Number(
+    comprasSugeridas.reduce((total, compra) => total + compra.troco, 0).toFixed(2)
+  );
+  const tesouroAlocado = classesPorId.tesouro?.aporteSugerido || 0;
+  const exteriorAlocado = classesPorId.exterior?.aporteSugerido || 0;
+  const criptoAlocado = classesPorId.cripto?.aporteSugerido || 0;
+  const tesouroParaRegistro = tesouroAlocado + valorSemAtivoSelecionado + trocoCompras;
+  const valorEconomicoSelic = Number(selicInput.replace(',', '.'));
+  const selicValida = selicInput.trim() !== '' && Number.isFinite(valorEconomicoSelic) && valorEconomicoSelic >= 0;
+  const valorEconomicoIpca = Number(ipcaInput.replace(',', '.'));
+  const ipcaValido = ipcaInput.trim() !== '' && Number.isFinite(valorEconomicoIpca) && valorEconomicoIpca >= 0;
+  const selicParaExibir = selicValida ? valorEconomicoSelic : Number(selicAtual);
+  const ipcaParaExibir = ipcaValido ? valorEconomicoIpca : Number(ipca12m);
+  const zonaSelic = selicParaExibir > 11.5
+    ? {
+      titulo: 'Modo Colheita no CDI + Compras Baratas',
+      descricao: 'Aproveitar cofrinhos 121%/110% para reserva/obra, travar IPCA+/Renda+ alto e acumular FIIs/Ações descontados no Radar B3.',
+      classe: 'border-amber-500/30 bg-amber-500/10 text-amber-100',
+    }
+    : selicParaExibir >= 9
+      ? {
+        titulo: 'Hora de Virar a Chave',
+        descricao: 'Cofrinhos rendem menos; travar IPCA+ longo e subir peso dos aportes em FIIs de Tijolo e Ações.',
+        classe: 'border-sky-500/30 bg-sky-500/10 text-sky-100',
+      }
+      : {
+        titulo: 'Modo Aceleração em Renda Variável',
+        descricao: 'Manter só reserva nos cofrinhos e acelerar em Ações, FIIs, Exterior e IPCA+.',
+        classe: 'border-emerald-500/30 bg-emerald-500/10 text-emerald-100',
+      };
 
   const alterarAporteDia = (valor) => {
     setAporteDiaInput(valor);
@@ -202,8 +262,35 @@ export default function InvestirTab({ data, actions }) {
     }
   };
 
+  const salvarSaldoPilar = (classe) => {
+    const valor = pilarInputs[classe].trim();
+    const saldo = Number(valor.replace(',', '.'));
+    if (valor && Number.isFinite(saldo) && saldo >= 0) {
+      onAtualizarSaldoPilar(`${classe}Saldo`, saldo);
+    } else {
+      setPilarInputs((atuais) => ({
+        ...atuais,
+        [classe]: String(classe === 'exterior' ? exteriorSaldo : criptoSaldo),
+      }));
+    }
+  };
+
+  const salvarTaxa = (campo, valor) => {
+    const limpo = String(valor).trim();
+    const taxa = Number(limpo.replace(',', '.'));
+    if (limpo && Number.isFinite(taxa) && taxa >= 0) {
+      onAtualizarTaxaEconomica(campo, taxa);
+    } else {
+      if (campo === 'selicAtual') setSelicInput(String(selicAtual));
+      else setIpcaInput(String(ipca12m));
+    }
+  };
+
   const salvarMetas = () => {
-    const soma = Object.values(metasDraft).reduce((total, valor) => total + Number(valor), 0);
+    const valoresAtivos = rebalanceamento.classes
+      .filter((classe) => classe.ativa)
+      .map((classe) => Number(metasDraft[classe.id]));
+    const soma = valoresAtivos.reduce((total, valor) => total + valor, 0);
     if (Math.round(soma * 100) !== 10000) {
       setErroMetas('A soma das metas precisa ser exatamente 100%.');
       return;
@@ -229,17 +316,185 @@ export default function InvestirTab({ data, actions }) {
     if (!window.confirm('Registrar estas compras e atualizar Tesouro, cotas e preço médio?')) return;
     onRegistrarCompras({
       tesouro: tesouroParaRegistro,
+      exterior: exteriorAlocado,
+      cripto: criptoAlocado,
       compras: comprasSugeridas.map((compra) => ({
         ticker: compra.ativo?.ticker,
         quantidade: compra.quantidade,
         preco: compra.preco,
-        troco: compra.troco,
       })),
     });
-    setMensagemRegistro('Compras registradas; valores não usados direcionados ao Tesouro.');
+    setMensagemRegistro('Compras registradas. O troco e as classes sem ativo selecionado foram somados ao Tesouro.');
   };
   return (
     <>
+      <section className="space-y-4 rounded-2xl border border-amber-500/25 bg-slate-900/80 p-5 sm:p-6">
+        <div className="flex flex-wrap items-start justify-between gap-4">
+          <div className="flex items-start gap-3">
+            <Target className="mt-1 h-6 w-6 shrink-0 text-amber-300" />
+            <div>
+              <p className="text-xs font-semibold uppercase tracking-wider text-amber-300">Jogo da Riqueza</p>
+              <h2 className="mt-1 text-2xl font-bold text-white">
+                Nível {nivelRiqueza.nivel} — {nivelRiqueza.nome}
+              </h2>
+              <p className="mt-1 text-sm text-slate-300">Patrimônio Pessoal Total: {formatBRL(patrimonioPessoal)}</p>
+              <p className="mt-1 text-xs text-slate-400">Marco: {nivelRiqueza.marco}</p>
+            </div>
+          </div>
+          <label className="flex max-w-sm cursor-pointer items-start gap-2 rounded-xl border border-violet-500/30 bg-violet-500/10 p-3 text-xs text-violet-100">
+            <input
+              type="checkbox"
+              checked={modoLivreInvestimentos}
+              onChange={(event) => onAtualizarModoLivre(event.target.checked)}
+              className="mt-0.5 accent-violet-400"
+            />
+            <span>
+              <span className="flex items-center gap-1.5 font-semibold">
+                {modoLivreInvestimentos ? <Unlock className="h-3.5 w-3.5" /> : <Lock className="h-3.5 w-3.5" />}
+                Modo Livre (desbloquear Exterior e Cripto agora)
+              </span>
+              <span className="mt-1 block text-[10px] text-violet-200/80">
+                Permite testar saldos e aportes simbólicos antes de atingir os marcos.
+              </span>
+            </span>
+          </label>
+        </div>
+
+        <div
+          role="progressbar"
+          aria-label="Progresso até o próximo nível ou marco de um milhão"
+          aria-valuemin={0}
+          aria-valuemax={100}
+          aria-valuenow={Math.round(nivelRiqueza.percentualProgresso)}
+          className="h-3 w-full overflow-hidden rounded-full bg-slate-800"
+        >
+          <div
+            className="h-full rounded-full bg-gradient-to-r from-emerald-500 to-amber-400 transition-all"
+            style={{ width: `${nivelRiqueza.percentualProgresso}%` }}
+          />
+        </div>
+        <div className="flex flex-wrap justify-between gap-2 text-xs">
+          <span className="text-slate-300">
+            {nivelRiqueza.nivel < 4 ? `Faltam ${formatBRL(nivelRiqueza.faltante)} para o próximo nível` : `Faltam ${formatBRL(nivelRiqueza.faltante)} para R$ 1 Milhão`}
+          </span>
+          <span className="font-semibold text-emerald-300">{formatarPercentual(nivelRiqueza.percentualProgresso)} concluído</span>
+        </div>
+        <p className="text-xs text-slate-400">
+          {modoLivreInvestimentos
+            ? 'Modo Livre: 45% Tesouro · 20% FIIs · 20% Ações · 10% Exterior · 5% Cripto como distribuição inicial de teste.'
+            : nivelRiqueza.nivel === 1
+              ? 'Nível 1: 60% Tesouro · 25% FIIs · 15% Ações. Exterior e Cripto bloqueados.'
+              : nivelRiqueza.nivel === 2
+                ? 'Nível 2: 50% Tesouro · 20% FIIs · 20% Ações · 10% Exterior. Próximo: Cripto com limite recomendado de 5%.'
+                : 'Carteira de 5 Pilares: 45% Tesouro · 20% FIIs · 20% Ações · 10% Exterior · 5% Cripto recomendado.'}
+          {' '}Próximo desbloqueio/marco: {nivelRiqueza.proximoDesbloqueio}.
+          {!modoLivreInvestimentos && nivelRiqueza.nivel < 3 && ' Ative Modo Livre para testar Exterior e Cripto antes dos marcos.'}
+        </p>
+      </section>
+
+      <section className="grid grid-cols-1 gap-4 xl:grid-cols-3">
+        {[
+          {
+            id: 'exterior',
+            label: 'Exterior / Dólar',
+            description: 'IVVB11 / WRLD11 / Inter Global',
+            ativo: rebalanceamento.classes.find((classe) => classe.id === 'exterior')?.ativa === true,
+            icone: <Globe className="h-5 w-5 text-sky-300" />,
+          },
+          {
+            id: 'cripto',
+            label: 'Criptomoedas',
+            description: 'Bitcoin • trava recomendada de até 5%',
+            ativo: rebalanceamento.classes.find((classe) => classe.id === 'cripto')?.ativa === true,
+            icone: <Sparkles className="h-5 w-5 text-violet-300" />,
+          },
+        ].map((pilar) => (
+          <div key={pilar.id} className={`rounded-2xl border bg-slate-900/80 p-5 ${
+            pilar.ativo ? 'border-slate-800' : 'border-slate-800/70 opacity-75'
+          }`}>
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2">{pilar.icone}<h3 className="text-sm font-bold text-white">{pilar.label}</h3></div>
+              {!pilar.ativo && <Lock className="h-4 w-4 text-slate-500" />}
+            </div>
+            <p className="mt-1 text-[10px] text-slate-400">{pilar.description}</p>
+            <label htmlFor={`saldo-pilar-${pilar.id}`} className="mt-3 block text-[10px] text-slate-400">
+              Saldo atual
+            </label>
+            <input
+              id={`saldo-pilar-${pilar.id}`}
+              type="number"
+              min="0"
+              step="0.01"
+              disabled={!pilar.ativo}
+              value={pilarInputs[pilar.id]}
+              onChange={(event) => setPilarInputs((atual) => ({ ...atual, [pilar.id]: event.target.value }))}
+              onBlur={() => salvarSaldoPilar(pilar.id)}
+              className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-lg font-bold text-white disabled:cursor-not-allowed disabled:opacity-60"
+            />
+            <p className="mt-2 text-[10px] text-slate-500">
+              {pilar.ativo ? 'Saldo salvo no Firestore.' : 'Desbloqueia ao atingir o nível correspondente ou ativar Modo Livre.'}
+            </p>
+          </div>
+        ))}
+
+        <div className="space-y-3 rounded-2xl border border-slate-800 bg-slate-900/80 p-5">
+          <div className="flex items-center gap-2">
+            <Activity className="h-5 w-5 text-amber-300" />
+            <h3 className="text-sm font-bold text-white">Termômetro do Ciclo Econômico</h3>
+          </div>
+          <div className="grid grid-cols-2 gap-3">
+            <label htmlFor="selic-atual" className="text-[10px] text-slate-400">
+              Selic atual (% a.a.)
+              <input
+                id="selic-atual"
+                type="number"
+                min="0"
+                step="0.01"
+                value={selicInput}
+                aria-invalid={!selicValida}
+                onChange={(event) => setSelicInput(event.target.value)}
+                onBlur={() => salvarTaxa('selicAtual', selicInput)}
+                className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-2 text-sm font-bold text-white"
+              />
+            </label>
+            <label htmlFor="ipca-12m" className="text-[10px] text-slate-400">
+              IPCA 12m (% a.a.)
+              <input
+                id="ipca-12m"
+                type="number"
+                min="0"
+                step="0.01"
+                value={ipcaInput}
+                aria-invalid={!ipcaValido}
+                onChange={(event) => setIpcaInput(event.target.value)}
+                onBlur={() => salvarTaxa('ipca12m', ipcaInput)}
+                className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-2 text-sm font-bold text-white"
+              />
+            </label>
+          </div>
+          <div className={`rounded-xl border p-3 ${zonaSelic.classe}`}>
+            <p className="text-xs font-bold">{zonaSelic.titulo}</p>
+            <p className="mt-1 text-[10px] leading-relaxed">{zonaSelic.descricao}</p>
+          </div>
+          <p className="text-[10px] text-slate-500">Rendimento bruto anual estimado (Selic como referência CDI)</p>
+          <div className="grid grid-cols-3 gap-2 text-center">
+            {[
+              { label: '121% CDI', valor: calcularCDIBrutoEstimado(selicParaExibir, 1.21) },
+              { label: '110% CDI', valor: calcularCDIBrutoEstimado(selicParaExibir, 1.10) },
+              { label: '100% CDI', valor: calcularCDIBrutoEstimado(selicParaExibir, 1) },
+            ].map((rendimento) => (
+              <div key={rendimento.label} className="rounded-lg bg-slate-950/70 p-2">
+                <p className="text-[9px] text-slate-500">{rendimento.label}</p>
+                <p className="mt-0.5 text-xs font-bold text-emerald-300">{formatarPercentual(rendimento.valor)}</p>
+              </div>
+            ))}
+          </div>
+          <p className="text-[10px] text-slate-500">
+            Taxa real indicativa Selic − IPCA: {formatarPercentual(selicParaExibir - ipcaParaExibir)} a.a.
+          </p>
+        </div>
+      </section>
+
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
         <div className="bg-slate-900/80 border border-emerald-500/30 rounded-2xl p-6 flex flex-col justify-between">
           <div className="flex justify-between items-start">
@@ -260,6 +515,13 @@ export default function InvestirTab({ data, actions }) {
               <p className="text-xs font-bold text-white mt-0.5">{formatBRL(dados.reservaPicPay)}</p>
             </div>
             <div className="bg-slate-950/60 rounded-xl p-2.5">
+              <p className="text-[10px] text-slate-400">Nubank Márcio + Joélia</p>
+              <p className="text-xs font-bold text-white mt-0.5">{formatBRL(
+                (Number(dados.contas?.nubankMarcio?.saldo) || 0) +
+                (Number(dados.contas?.nubankJoelia?.saldo) || 0)
+              )}</p>
+            </div>
+            <div className="bg-slate-950/60 rounded-xl p-2.5">
               <p className="text-[10px] text-slate-400">FIIs (B3)</p>
               <p className="text-xs font-bold text-emerald-400 mt-0.5">{formatBRL(fiisValorMercado)}</p>
             </div>
@@ -270,6 +532,14 @@ export default function InvestirTab({ data, actions }) {
             <div className="bg-slate-950/60 rounded-xl p-2.5">
               <p className="text-[10px] text-slate-400">Tesouro</p>
               <p className="text-xs font-bold text-teal-300 mt-0.5">{formatBRL(dados.tesouroSaldo)}</p>
+            </div>
+            <div className="bg-slate-950/60 rounded-xl p-2.5">
+              <p className="text-[10px] text-slate-400">Exterior</p>
+              <p className="text-xs font-bold text-sky-300 mt-0.5">{formatBRL(exteriorSaldo)}</p>
+            </div>
+            <div className="bg-slate-950/60 rounded-xl p-2.5">
+              <p className="text-[10px] text-slate-400">Cripto</p>
+              <p className="text-xs font-bold text-violet-300 mt-0.5">{formatBRL(criptoSaldo)}</p>
             </div>
           </div>
         </div>
@@ -313,9 +583,9 @@ export default function InvestirTab({ data, actions }) {
           <div className="flex items-start gap-2">
             <Target className="mt-0.5 h-5 w-5 shrink-0 text-emerald-400" />
             <div>
-              <h3 className="text-base font-bold text-white">Rebalanceamento Inteligente do Aporte Mensal</h3>
+              <h3 className="text-base font-bold text-white">Rebalanceamento e Assistente do Dia do Aporte</h3>
               <p className="mt-1 text-xs text-slate-400">
-                Sugestões com base no valor atual da carteira e no aporte mensal configurado.
+                Percentuais calculados somente sobre Tesouro, FIIs, Ações, Exterior e Cripto — sem reservas ou JM Docinhos.
               </p>
             </div>
           </div>
@@ -330,6 +600,7 @@ export default function InvestirTab({ data, actions }) {
                 type="number"
                 min="0"
                 step="0.01"
+                aria-label="Valor editável do aporte para hoje"
                 value={aporteDiaInput}
                 onChange={(event) => alterarAporteDia(event.target.value)}
                 className="w-32 rounded-md border border-emerald-500/30 bg-slate-950 px-2 py-1 text-sm font-bold text-white"
@@ -367,13 +638,9 @@ export default function InvestirTab({ data, actions }) {
             ))}
           </div>
           <div className="flex flex-wrap items-end gap-2">
-            {[
-              { id: 'tesouro', label: 'Tesouro' },
-              { id: 'fiis', label: 'FIIs' },
-              { id: 'acoes', label: 'Ações' },
-            ].map((meta) => (
+            {rebalanceamento.classes.filter((classe) => classe.ativa).map((meta) => (
               <label key={meta.id} className="text-[10px] text-slate-400">
-                {meta.label} %
+                {meta.id === 'tesouro' ? 'Tesouro' : meta.id === 'fiis' ? 'FIIs' : meta.id === 'acoes' ? 'Ações' : meta.id === 'exterior' ? 'Exterior' : 'Cripto'} %
                 <input
                   type="number"
                   min="0"
@@ -404,7 +671,9 @@ export default function InvestirTab({ data, actions }) {
             <div key={classe.id} className="rounded-xl border border-slate-800 bg-slate-950/60 p-4">
               <div className="flex items-center justify-between gap-2">
                 <p className="text-sm font-semibold text-white">{classe.nome}</p>
-                <span className="h-2.5 w-2.5 rounded-full" style={{ backgroundColor: classe.cor }} />
+                {classe.ativa
+                  ? <span className="h-2.5 w-2.5 rounded-full" style={{ backgroundColor: classe.cor }} />
+                  : <span className="flex items-center gap-1 text-[9px] text-slate-500"><Lock className="h-3 w-3" /> Bloqueada</span>}
               </div>
               <div className="mt-3 grid grid-cols-2 gap-2">
                 <div>
@@ -445,7 +714,9 @@ export default function InvestirTab({ data, actions }) {
                     />
                     <span className="min-w-0">
                       <span className="block truncate text-xs font-bold text-white">{ativo.ticker}</span>
-                      <span className="block text-[10px] text-slate-500">Nota {ativo.score}/100</span>
+                      <span className="block text-[10px] text-slate-500">
+                        Margem vs. teto {formatarPercentual(ativo.margemSeguranca)} • Nota {ativo.score}/100
+                      </span>
                     </span>
                   </span>
                   <span className="shrink-0 text-xs font-semibold text-amber-300">{formatBRL(ativo.preco)}</span>
@@ -460,7 +731,10 @@ export default function InvestirTab({ data, actions }) {
             <div>
               <h4 className="text-sm font-bold text-white">Lista de Compras do Dia (em Cotas Inteiras)</h4>
               <p className="mt-1 text-[11px] text-slate-400">
-                Tesouro direcionado: {formatBRL(tesouroParaRegistro)}. Considere dividir entre os CPFs de Márcio e Joélia (isenção B3 até 6 salários mínimos/CPF).
+                Tesouro Renda+ / IPCA+: {formatBRL(tesouroAlocado)}. Considere dividir entre os CPFs de Márcio e Joélia (isenção de taxa B3 até 6 salários mínimos/CPF).
+                {' '}Exterior: {formatBRL(exteriorAlocado)} • Cripto: {formatBRL(criptoAlocado)}.
+                {' '}Troco de cotas: {formatBRL(trocoCompras)}; sobras sem ativo selecionado: {formatBRL(valorSemAtivoSelecionado)}.
+                {' '}Total efetivamente somado ao Tesouro: {formatBRL(tesouroParaRegistro)}.
               </p>
             </div>
             <button
@@ -473,7 +747,7 @@ export default function InvestirTab({ data, actions }) {
             </button>
           </div>
           {comprasSugeridas.length === 0 ? (
-            <p className="text-xs text-slate-500">Selecione ativos de FIIs ou Ações para gerar a lista; os valores sem ativo irão para o Tesouro.</p>
+            <p className="text-xs text-slate-500">Selecione ativos de FIIs ou Ações para gerar a lista; classes sem ativo selecionado são somadas ao Tesouro.</p>
           ) : (
             <div className="space-y-2">
               {comprasSugeridas.map((compra) => (
@@ -509,7 +783,7 @@ export default function InvestirTab({ data, actions }) {
                   <input
                     type="range"
                     min="0"
-                    max="6000"
+                    max={limiteAporteSimulador}
                     step="1"
                     aria-label="Aporte mensal do simulador"
                     value={aporteSimulador}
@@ -520,10 +794,10 @@ export default function InvestirTab({ data, actions }) {
                     id="aporte-simulador"
                     type="number"
                     min="0"
-                    max="6000"
+                    max={limiteAporteSimulador}
                     step="1"
                     value={aporteSimulador}
-                    onChange={(event) => setAporteSimulador(Math.max(0, Math.min(6000, Number(event.target.value))))}
+                    onChange={(event) => setAporteSimulador(Math.max(0, Math.min(limiteAporteSimulador, Number(event.target.value))))}
                     className="w-24 rounded-lg border border-slate-700 bg-slate-950 px-2 py-1.5 text-right text-sm text-white"
                   />
                 </div>
@@ -600,7 +874,7 @@ export default function InvestirTab({ data, actions }) {
             <p className="mt-1 text-sm font-bold text-emerald-300">{formatBRL(simulacao.patrimonioFinal)}</p>
           </div>
           <div className="rounded-xl border border-violet-500/20 bg-violet-500/5 p-3">
-            <p className="text-[10px] uppercase tracking-wide text-slate-400">Força dos Juros</p>
+            <p className="text-[10px] uppercase tracking-wide text-slate-400">FORÇA DOS JUROS</p>
             <p className="mt-1 text-sm font-bold text-violet-300">
               {new Intl.NumberFormat('pt-BR', { style: 'percent', maximumFractionDigits: 1 }).format(forcaDosJuros)}
             </p>

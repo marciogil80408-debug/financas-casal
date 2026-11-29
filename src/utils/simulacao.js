@@ -1,6 +1,75 @@
 export const formatBRL = (valor) =>
   new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' }).format(valor || 0);
 
+export const obterMetasAlocacaoNivel = (nivel) => {
+  if (nivel === 2) {
+    return { tesouro: 50, fiis: 20, acoes: 20, exterior: 10, cripto: 0 };
+  }
+  if (nivel >= 3) {
+    return { tesouro: 45, fiis: 20, acoes: 20, exterior: 10, cripto: 5 };
+  }
+  return { tesouro: 60, fiis: 25, acoes: 15, exterior: 0, cripto: 0 };
+};
+
+export const calcularNivelRiqueza = (valorPatrimonio) => {
+  const patrimonio = Math.max(0, Number(valorPatrimonio) || 0);
+  let nivel;
+  let nome;
+  let inicioFaixa;
+  let metaProxima;
+  let marco;
+  let proximoDesbloqueio;
+
+  if (patrimonio <= 25000) {
+    nivel = 1;
+    nome = 'Blindagem';
+    inicioFaixa = 0;
+    metaProxima = 25000;
+    marco = 'PicPay Black Epic';
+    proximoDesbloqueio = 'Exterior / Dólar';
+  } else if (patrimonio <= 50000) {
+    nivel = 2;
+    nome = 'Global';
+    inicioFaixa = 25000;
+    metaProxima = 50000;
+    marco = '2º Black (Ultravioleta/Epic)';
+    proximoDesbloqueio = 'Criptomoedas (Bitcoin)';
+  } else if (patrimonio <= 150000) {
+    nivel = 3;
+    nome = '5 Pilares';
+    inicioFaixa = 50000;
+    metaProxima = 150000;
+    marco = 'Rumo ao Inter Prime';
+    proximoDesbloqueio = 'Nível 4 — Liberdade';
+  } else {
+    nivel = 4;
+    nome = 'Liberdade';
+    inicioFaixa = 150000;
+    metaProxima = 1000000;
+    marco = 'Inter Prime • rumo a R$ 1 Milhão';
+    proximoDesbloqueio = 'Marco de R$ 1 Milhão';
+  }
+
+  const tamanhoFaixa = metaProxima - inicioFaixa;
+  const progresso = nivel === 4
+    ? patrimonio / metaProxima * 100
+    : (patrimonio - inicioFaixa) / tamanhoFaixa * 100;
+
+  return {
+    nivel,
+    nome,
+    marco,
+    proximoDesbloqueio,
+    metaProxima,
+    faltante: Math.max(0, metaProxima - patrimonio),
+    percentualProgresso: Math.min(100, Math.max(0, progresso)),
+  };
+};
+
+export const calcularCDIBrutoEstimado = (selic, multiplicador) => (
+  Math.max(0, Number(selic) || 0) * Math.max(0, Number(multiplicador) || 0)
+);
+
 const TAXA_RENDA_VITALICIA = 0.0055;
 const FATOR_RENDA_MAIS = 1.8 / 240;
 
