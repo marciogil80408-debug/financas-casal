@@ -14,6 +14,59 @@ import {
 const formatBRL = (val) =>
   new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' }).format(val || 0);
 
+const TAXA_RENDA_VITALICIA = 0.0055;
+const FATOR_RENDA_MAIS = 1.8 / 240;
+
+const calcularTaxaMensal = (taxaReal) => Math.pow(1 + taxaReal / 100, 1 / 12) - 1;
+
+const calcularSimulacao = ({ patrimonioInicial, aporteMensal, prazoAnos, taxaReal }) => {
+  const taxaMensal = calcularTaxaMensal(taxaReal);
+  const pontos = [];
+  let saldo = patrimonioInicial;
+
+  for (let ano = 0; ano <= prazoAnos; ano++) {
+    const totalAportado = patrimonioInicial + aporteMensal * ano * 12;
+    const patrimonio = saldo;
+    pontos.push({
+      ano,
+      patrimonio,
+      totalAportado,
+      jurosAcumulados: patrimonio - totalAportado,
+    });
+
+    if (ano < prazoAnos) {
+      for (let mes = 0; mes < 12; mes++) {
+        saldo = saldo * (1 + taxaMensal) + aporteMensal;
+      }
+    }
+  }
+
+  const final = pontos[pontos.length - 1];
+  return {
+    pontos,
+    patrimonioInicial,
+    aporteMensal,
+    prazoAnos,
+    totalAportado: final.totalAportado,
+    jurosAcumulados: final.jurosAcumulados,
+    patrimonioFinal: final.patrimonio,
+    rendaVitaliciaMensal: final.patrimonio * TAXA_RENDA_VITALICIA,
+    rendaMaisMensal: final.patrimonio * FATOR_RENDA_MAIS,
+  };
+};
+
+const formatarPrazoMeses = (meses) => {
+  if (!Number.isFinite(meses)) return 'Não alcançável com o aporte atual';
+  if (meses <= 0) return 'Meta já atingida';
+
+  const mesesInteiros = Math.ceil(meses);
+  const anos = Math.floor(mesesInteiros / 12);
+  const mesesRestantes = mesesInteiros % 12;
+  if (anos === 0) return `${mesesRestantes} ${mesesRestantes === 1 ? 'mês' : 'meses'}`;
+  if (mesesRestantes === 0) return `${anos} ${anos === 1 ? 'ano' : 'anos'}`;
+  return `${anos} ${anos === 1 ? 'ano' : 'anos'} e ${mesesRestantes} ${mesesRestantes === 1 ? 'mês' : 'meses'}`;
+};
+
 const COUPLE_DOC_ID = 'marcio_joelia_v2';
 const LOCAL_DATA_KEY = `${COUPLE_DOC_ID}_dados`;
 const LOCAL_ASSETS_KEY = `${COUPLE_DOC_ID}_ativos`;
@@ -82,18 +135,18 @@ const MENU_ITENS = [
   { id: 'inicio', label: 'Início', titulo: 'Visão Geral', icon: Home },
   { id: 'cartoes', label: 'Cartões', titulo: 'Meus 4 Cartões', icon: CreditCard },
   { id: 'doceria', label: 'Doceria', titulo: 'JM Docinhos & Obra', icon: Store },
-  { id: 'investir', label: 'Investir', titulo: 'Renda Futura & Simulador', icon: TrendingUp },
+  { id: 'investir', label: 'Investir', titulo: 'Renda Futura e Simulador', icon: TrendingUp },
   { id: 'radar', label: 'Radar B3', titulo: 'Radar de Oportunidades (B3)', icon: Sparkles },
 ];
 
 const SimulacaoTooltip = ({ active, payload }) => {
   if (!active || !payload?.length) return null;
 
-  const { ano, patrimonio, aportado, juros } = payload[0].payload;
+  const { ano, patrimonio, totalAportado, jurosAcumulados } = payload[0].payload;
   const itens = [
     { nome: 'Patrimônio Total', valor: patrimonio, cor: 'bg-emerald-400' },
-    { nome: 'Total Aportado', valor: aportado, cor: 'bg-amber-400' },
-    { nome: 'Juros Acumulados', valor: juros, cor: 'bg-sky-400' },
+    { nome: 'Total Aportado', valor: totalAportado, cor: 'bg-amber-400' },
+    { nome: 'Juros Acumulados', valor: jurosAcumulados, cor: 'bg-sky-400' },
   ];
 
   return (
@@ -166,7 +219,7 @@ const SimulacaoChart = React.memo(function SimulacaoChart({ data }) {
         />
         <Area
           type="monotone"
-          dataKey="aportado"
+          dataKey="totalAportado"
           name="Total Aportado"
           stroke="#EAB308"
           strokeWidth={2}
@@ -219,6 +272,8 @@ export default function App() {
   const [simAporte, setSimAporte] = useState(2123);
   const [simAnos, setSimAnos] = useState(20);
   const [simTaxaReal] = useState(6.8);
+  const [tipoMeta, setTipoMeta] = useState('rendaVitalicia');
+  const [valorMeta, setValorMeta] = useState(10000);
 
   // Carregamento inicial e sincronização em tempo real com fallback local.
   useEffect(() => {
@@ -442,44 +497,62 @@ export default function App() {
   const patrimonioPessoal = dados.reservaPicPay + fiisValorMercado + acoesValorMercado + dados.tesouroSaldo;
   const abaAtual = MENU_ITENS.find((m) => m.id === aba);
 
-  // Simulador de Juros Compostos
-  const simulacao = useMemo(() => {
-    const taxaMensal = Math.pow(1 + simTaxaReal / 100, 1 / 12) - 1;
-    const pontos = [];
-    let saldo = patrimonioPessoal;
-    let aportado = 0;
-
-    for (let ano = 0; ano <= simAnos; ano++) {
-      pontos.push({
-        ano,
-        patrimonio: Math.round(saldo),
-        aportado: Math.round(aportado),
-        juros: Math.max(
-          0,
-          Math.round(saldo) - Math.round(patrimonioPessoal + Math.round(aportado))
-        ),
-      });
-      for (let m = 0; m < 12; m++) {
-        saldo = saldo * (1 + taxaMensal) + simAporte;
-        aportado += simAporte;
-      }
-    }
-    const final = pontos[pontos.length - 1];
-    const totalBolso = Math.round(patrimonioPessoal + final.aportado);
-    const totalJuros = Math.max(0, final.patrimonio - totalBolso);
-    return {
-      pontos,
+  // Todos os cards e o gráfico usam o mesmo cenário calculado.
+  const simulacao = useMemo(
+    () => calcularSimulacao({
+      patrimonioInicial: patrimonioPessoal,
       aporteMensal: simAporte,
       prazoAnos: simAnos,
-      patrimonioFinal: final.patrimonio,
-      totalAportado: final.aportado,
-      totalBolso,
-      totalJuros,
-      rendaVitalicia: Math.round(final.patrimonio * 0.0055),
-      rendaTesouro: Math.round((final.patrimonio / 240) * 1.8),
-    };
-  }, [patrimonioPessoal, simAporte, simAnos, simTaxaReal]);
+      taxaReal: simTaxaReal,
+    }),
+    [patrimonioPessoal, simAporte, simAnos, simTaxaReal]
+  );
   const pontosSimulacaoAdiados = useDeferredValue(simulacao.pontos);
+  const calculadoraMeta = useMemo(() => {
+    const valorAlvo = Math.max(0, valorMeta);
+    const multiplicadorRenda = tipoMeta === 'rendaVitalicia'
+      ? TAXA_RENDA_VITALICIA
+      : FATOR_RENDA_MAIS;
+    const patrimonioAlvo = tipoMeta === 'patrimonio'
+      ? valorAlvo
+      : valorAlvo / multiplicadorRenda;
+    const taxaMensal = calcularTaxaMensal(simTaxaReal);
+    const mesesNoPrazo = simulacao.prazoAnos * 12;
+    const fatorPrazo = Math.pow(1 + taxaMensal, mesesNoPrazo);
+    let aporteNecessario;
+
+    if (patrimonioPessoal * fatorPrazo >= patrimonioAlvo) {
+      aporteNecessario = 0;
+    } else if (taxaMensal === 0) {
+      aporteNecessario = (patrimonioAlvo - patrimonioPessoal) / mesesNoPrazo;
+    } else {
+      aporteNecessario =
+        ((patrimonioAlvo - patrimonioPessoal * fatorPrazo) * taxaMensal) / (fatorPrazo - 1);
+    }
+
+    let mesesAteAlvo;
+    if (patrimonioAlvo <= patrimonioPessoal) {
+      mesesAteAlvo = 0;
+    } else if (simulacao.aporteMensal <= 0) {
+      mesesAteAlvo = taxaMensal > 0 && patrimonioPessoal > 0
+        ? Math.log(patrimonioAlvo / patrimonioPessoal) / Math.log(1 + taxaMensal)
+        : Infinity;
+    } else if (taxaMensal === 0) {
+      mesesAteAlvo = (patrimonioAlvo - patrimonioPessoal) / simulacao.aporteMensal;
+    } else {
+      const base = patrimonioPessoal + simulacao.aporteMensal / taxaMensal;
+      const razao = (patrimonioAlvo + simulacao.aporteMensal / taxaMensal) / base;
+      mesesAteAlvo = base > 0 && razao > 0
+        ? Math.log(razao) / Math.log(1 + taxaMensal)
+        : Infinity;
+    }
+
+    return {
+      patrimonioAlvo,
+      aporteNecessario: Math.ceil(Math.max(0, aporteNecessario) * 100) / 100,
+      prazoComAporteAtual: formatarPrazoMeses(mesesAteAlvo),
+    };
+  }, [patrimonioPessoal, simTaxaReal, simulacao.aporteMensal, simulacao.prazoAnos, tipoMeta, valorMeta]);
 
   const alocacaoData = [
     { name: 'Tesouro Renda+', value: 60, valorMes: Math.round(dados.aporteMensalBase * 0.6), color: '#10B981' },
@@ -681,7 +754,7 @@ export default function App() {
         </header>
 
         {/* Conteúdo das Abas */}
-        <main className="flex-1 p-5 lg:p-8 pb-28 lg:pb-10 max-w-7xl w-full mx-auto space-y-6">
+        <main className="flex-1 p-5 lg:p-8 pb-32 lg:pb-10 max-w-7xl w-full mx-auto space-y-6">
           {/* ABA 1: INÍCIO */}
           {aba === 'inicio' && (
             <>
@@ -958,10 +1031,10 @@ export default function App() {
                       <div>
                         <div className="flex justify-between mb-1.5">
                           <span className="text-slate-400">Aporte Mensal</span>
-                          <span className="font-bold text-emerald-400">{formatBRL(simAporte)}/mês</span>
+                          <span className="font-bold text-emerald-400">{formatBRL(simulacao.aporteMensal)}/mês</span>
                         </div>
                         <input
-                          type="range" min="500" max="6000" step="100"
+                          type="range" min="500" max="6000" step="1"
                           value={simAporte} onChange={(e) => setSimAporte(Number(e.target.value))}
                           className="w-full accent-emerald-500 cursor-pointer"
                         />
@@ -969,7 +1042,7 @@ export default function App() {
                       <div>
                         <div className="flex justify-between mb-1.5">
                           <span className="text-slate-400">Prazo de Acumulação</span>
-                          <span className="font-bold text-amber-400">{simAnos} anos</span>
+                          <span className="font-bold text-amber-400">{simulacao.prazoAnos} anos</span>
                         </div>
                         <input
                           type="range" min="5" max="30" step="1"
@@ -983,12 +1056,12 @@ export default function App() {
                       <div className="bg-slate-950/70 rounded-xl p-3.5 border border-slate-800">
                         <p className="text-[11px] text-slate-400">Patrimônio em {simulacao.prazoAnos}a</p>
                         <p className="text-lg font-bold text-emerald-400 mt-0.5">{formatBRL(simulacao.patrimonioFinal)}</p>
-                        <p className="text-[11px] text-slate-500 mt-1">Só juros: {formatBRL(simulacao.totalJuros)}</p>
+                        <p className="text-[11px] text-slate-500 mt-1">Juros Acumulados: {formatBRL(simulacao.jurosAcumulados)}</p>
                       </div>
                       <div className="bg-slate-950/70 rounded-xl p-3.5 border border-slate-800">
                         <p className="text-[11px] text-slate-400">Renda Vitalícia/mês</p>
-                        <p className="text-lg font-bold text-amber-400 mt-0.5">{formatBRL(simulacao.rendaVitalicia)}</p>
-                        <p className="text-[11px] text-slate-500 mt-1">Renda+: ~{formatBRL(simulacao.rendaTesouro)}</p>
+                        <p className="text-lg font-bold text-amber-400 mt-0.5">{formatBRL(simulacao.rendaVitaliciaMensal)}</p>
+                        <p className="text-[11px] text-slate-500 mt-1">Renda+: ~{formatBRL(simulacao.rendaMaisMensal)}</p>
                       </div>
                     </div>
                   </div>
@@ -1009,16 +1082,78 @@ export default function App() {
                   </div>
                   <div className="rounded-xl border border-slate-700 bg-slate-950/50 p-3">
                     <p className="text-[10px] uppercase tracking-wide text-slate-400">Total do bolso</p>
-                    <p className="mt-1 text-sm font-bold text-white">{formatBRL(simulacao.totalBolso)}</p>
+                    <p className="mt-1 text-sm font-bold text-white">{formatBRL(simulacao.totalAportado)}</p>
                     <p className="mt-0.5 text-[10px] text-slate-500">Saldo atual + aportes</p>
                   </div>
                   <div className="rounded-xl border border-sky-500/20 bg-sky-500/5 p-3">
                     <p className="text-[10px] uppercase tracking-wide text-slate-400">Juros acumulados</p>
-                    <p className="mt-1 text-sm font-bold text-sky-300">{formatBRL(simulacao.totalJuros)}</p>
+                    <p className="mt-1 text-sm font-bold text-sky-300">{formatBRL(simulacao.jurosAcumulados)}</p>
                   </div>
                   <div className="col-span-2 rounded-xl border border-emerald-500/30 bg-emerald-500/10 p-3 sm:col-span-1">
                     <p className="text-[10px] uppercase tracking-wide text-slate-400">Patrimônio final</p>
                     <p className="mt-1 text-sm font-bold text-emerald-300">{formatBRL(simulacao.patrimonioFinal)}</p>
+                  </div>
+                </div>
+              </div>
+
+              <div className="bg-slate-900/80 border border-slate-800 rounded-2xl p-6">
+                <div className="mb-5">
+                  <h3 className="text-base font-bold text-white">Calculadora Reversa de Meta</h3>
+                  <p className="mt-1 text-xs text-slate-400">
+                    Descubra o aporte necessário no prazo selecionado ou quanto tempo levaria com o aporte atual.
+                  </p>
+                </div>
+
+                <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">
+                  <div className="space-y-3 rounded-xl border border-slate-800 bg-slate-950/50 p-4">
+                    <div>
+                      <label htmlFor="tipo-meta" className="mb-1.5 block text-xs text-slate-400">Tipo de meta</label>
+                      <select
+                        id="tipo-meta"
+                        value={tipoMeta}
+                        onChange={(event) => setTipoMeta(event.target.value)}
+                        className="w-full rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-sm text-white"
+                      >
+                        <option value="rendaVitalicia">Renda mensal vitalícia</option>
+                        <option value="rendaMais">Renda mensal Renda+</option>
+                        <option value="patrimonio">Patrimônio alvo</option>
+                      </select>
+                    </div>
+                    <div>
+                      <label htmlFor="valor-meta" className="mb-1.5 block text-xs text-slate-400">
+                        {tipoMeta === 'patrimonio' ? 'Patrimônio Alvo' : 'Renda Mensal Alvo'}
+                      </label>
+                      <input
+                        id="valor-meta"
+                        type="number"
+                        min="0"
+                        step="100"
+                        value={valorMeta}
+                        onChange={(event) => setValorMeta(Number(event.target.value))}
+                        className="w-full rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-sm text-white"
+                      />
+                    </div>
+                    <p className="text-[11px] text-slate-500">
+                      Patrimônio necessário: {formatBRL(calculadoraMeta.patrimonioAlvo)}
+                    </p>
+                  </div>
+
+                  <div className="flex flex-col justify-center rounded-xl border border-emerald-500/20 bg-emerald-500/5 p-4">
+                    <p className="text-xs text-slate-400">
+                      Aporte mensal necessário em {simulacao.prazoAnos} anos
+                    </p>
+                    <p className="mt-1 text-2xl font-bold text-emerald-300">
+                      {formatBRL(calculadoraMeta.aporteNecessario)}
+                    </p>
+                  </div>
+
+                  <div className="flex flex-col justify-center rounded-xl border border-amber-500/20 bg-amber-500/5 p-4">
+                    <p className="text-xs text-slate-400">
+                      Prazo com aporte atual de {formatBRL(simulacao.aporteMensal)}/mês
+                    </p>
+                    <p className="mt-1 text-lg font-bold text-amber-300">
+                      {calculadoraMeta.prazoComAporteAtual}
+                    </p>
                   </div>
                 </div>
               </div>
