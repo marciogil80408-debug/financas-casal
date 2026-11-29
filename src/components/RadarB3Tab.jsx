@@ -2,7 +2,14 @@ import { ExternalLink, KeyRound, RefreshCw, ShoppingCart, Sparkles } from 'lucid
 import { formatBRL } from '../utils/simulacao';
 
 export default function RadarB3Tab({ data, actions }) {
-  const { ativosFiltrados, brapiToken, carregandoB3, erroB3, filtroRadar } = data;
+  const {
+    ativosFiltrados,
+    brapiToken,
+    carregandoB3,
+    erroB3,
+    filtroRadar,
+    resumoCarteiraB3,
+  } = data;
   const {
     onAbrirToken,
     onAtualizarCotacoes,
@@ -42,6 +49,35 @@ export default function RadarB3Tab({ data, actions }) {
           </button>
         </div>
       </div>
+
+      <section className="grid grid-cols-2 gap-3 sm:grid-cols-3 xl:grid-cols-5">
+        <div className="rounded-xl border border-emerald-500/20 bg-emerald-500/5 p-3.5">
+          <p className="text-[10px] uppercase tracking-wide text-slate-400">Patrimônio em B3</p>
+          <p className="mt-1 text-base font-bold text-emerald-300">{formatBRL(resumoCarteiraB3.patrimonioB3)}</p>
+        </div>
+        <div className="rounded-xl border border-slate-700 bg-slate-900/80 p-3.5">
+          <p className="text-[10px] uppercase tracking-wide text-slate-400">Custo Total (PM)</p>
+          <p className="mt-1 text-base font-bold text-white">{formatBRL(resumoCarteiraB3.custoTotalPM)}</p>
+        </div>
+        <div className={`rounded-xl border p-3.5 ${resumoCarteiraB3.resultadoReais >= 0 ? 'border-emerald-500/20 bg-emerald-500/5' : 'border-rose-500/20 bg-rose-500/5'}`}>
+          <p className="text-[10px] uppercase tracking-wide text-slate-400">Resultado</p>
+          <p className={`mt-1 text-base font-bold ${resumoCarteiraB3.resultadoReais >= 0 ? 'text-emerald-300' : 'text-rose-300'}`}>
+            {formatBRL(resumoCarteiraB3.resultadoReais)}
+          </p>
+          <p className="mt-0.5 text-[10px] text-slate-400">
+            {resumoCarteiraB3.resultadoPercent >= 0 ? '+' : ''}
+            {resumoCarteiraB3.resultadoPercent.toFixed(2)}% sobre posições com PM
+          </p>
+        </div>
+        <div className="rounded-xl border border-amber-500/20 bg-amber-500/5 p-3.5">
+          <p className="text-[10px] uppercase tracking-wide text-slate-400">Renda Passiva Estimada/mês</p>
+          <p className="mt-1 text-base font-bold text-amber-300">{formatBRL(resumoCarteiraB3.rendaPassivaMensal)}</p>
+        </div>
+        <div className="rounded-xl border border-sky-500/20 bg-sky-500/5 p-3.5">
+          <p className="text-[10px] uppercase tracking-wide text-slate-400">Estimativa Anual</p>
+          <p className="mt-1 text-base font-bold text-sky-300">{formatBRL(resumoCarteiraB3.rendaPassivaAnual)}</p>
+        </div>
+      </section>
 
       {erroB3 && (
         <div className="bg-amber-500/10 border border-amber-500/30 text-amber-300 text-xs rounded-xl px-4 py-3 flex justify-between items-center">
@@ -92,7 +128,7 @@ export default function RadarB3Tab({ data, actions }) {
                 </span>
               </div>
 
-              <div className="grid grid-cols-3 gap-2 mt-4 text-center">
+              <div className="grid grid-cols-2 gap-2 mt-4 text-center sm:grid-cols-4">
                 <div className="bg-slate-950/70 rounded-xl p-2 border border-slate-800/80">
                   <p className="text-[10px] text-slate-400">{ativo.tipo === 'fiis' ? 'P/VP' : 'Preço Teto'}</p>
                   <p className="text-xs font-bold text-white mt-0.5">
@@ -107,20 +143,32 @@ export default function RadarB3Tab({ data, actions }) {
                   <p className="text-[10px] text-slate-400">Nota Radar</p>
                   <p className="text-xs font-bold text-amber-400 mt-0.5">{ativo.score}/100</p>
                 </div>
+                <div className="bg-slate-950/70 rounded-xl p-2 border border-slate-800/80">
+                  <p className="text-[10px] text-slate-400">Margem de Segurança (%)</p>
+                  <p className={`text-xs font-bold mt-0.5 ${ativo.margemSeguranca >= 0 ? 'text-emerald-400' : 'text-amber-300'}`}>
+                    {ativo.margemSeguranca >= 0 ? '+' : ''}{ativo.margemSeguranca.toFixed(1)}%
+                  </p>
+                </div>
               </div>
 
               <div className="mt-3 space-y-1 text-xs text-slate-400">
-                <p>
-                  Margem de segurança:{' '}
-                  <span className={ativo.margemSeguranca >= 0 ? 'text-emerald-400 font-semibold' : 'text-rose-400 font-semibold'}>
-                    {ativo.margemSeguranca >= 0 ? '+' : ''}{ativo.margemSeguranca.toFixed(1)}%
-                  </span>
-                </p>
-                {ativo.cotas > 0 ? (
+                {ativo.pm > 0 && (
                   <p>
-                    Carteira: <span className="text-white font-medium">{ativo.cotas} cotas</span> • PM {formatBRL(ativo.pm)} ({formatBRL(ativo.valorPosicao)})
-                    {ativo.abaixoDoPM && <span className="text-emerald-400 font-semibold"> • Abaixa PM!</span>}
+                    Yield on Cost (YoC):{' '}
+                    <span className="font-semibold text-sky-300">{ativo.yieldOnCost.toFixed(2)}%</span>
                   </p>
+                )}
+                {ativo.cotas > 0 ? (
+                  <>
+                    <p>
+                      Carteira: <span className="text-white font-medium">{ativo.cotas} cotas</span> • PM {formatBRL(ativo.pm)} ({formatBRL(ativo.valorPosicao)})
+                      {ativo.abaixoDoPM && <span className="text-emerald-400 font-semibold"> • Abaixa PM!</span>}
+                    </p>
+                    <p>
+                      Dividendo mensal estimado:{' '}
+                      <span className="font-semibold text-emerald-300">{formatBRL(ativo.dividendoMensalEstimado)}</span>
+                    </p>
+                  </>
                 ) : (
                   <p>Carteira: <span className="text-slate-500">Sem posição ainda</span></p>
                 )}

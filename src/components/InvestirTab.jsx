@@ -1,4 +1,4 @@
-import { Plus, Sliders } from 'lucide-react';
+import { Plus, Sliders, Sparkles, Target } from 'lucide-react';
 import {
   Area, AreaChart, Cell, CartesianGrid, Legend, Pie, PieChart,
   ResponsiveContainer, Tooltip, XAxis, YAxis
@@ -111,6 +111,7 @@ export default function InvestirTab({ data, actions }) {
     prazoSimulador,
     tipoMeta,
     valorMeta,
+    rebalanceamento,
   } = data;
   const {
     onAbrirAporte,
@@ -122,6 +123,9 @@ export default function InvestirTab({ data, actions }) {
   const forcaDosJuros = simulacao.patrimonioFinal > 0
     ? simulacao.jurosAcumulados / simulacao.patrimonioFinal
     : 0;
+  const formatarPercentual = (valor) => (
+    `${new Intl.NumberFormat('pt-BR', { maximumFractionDigits: 1 }).format(valor)}%`
+  );
   return (
     <>
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
@@ -158,6 +162,8 @@ export default function InvestirTab({ data, actions }) {
           </div>
         </div>
 
+
+
         <div className="bg-slate-900/80 border border-slate-800 rounded-2xl p-6">
           <div className="flex justify-between items-center mb-3">
             <p className="text-sm font-semibold text-white">Alocação do Aporte Mensal ({formatBRL(dados.aporteMensalBase)})</p>
@@ -189,6 +195,72 @@ export default function InvestirTab({ data, actions }) {
           </div>
         </div>
       </div>
+
+      <section className="space-y-5 rounded-2xl border border-slate-800 bg-slate-900/80 p-5 sm:p-6">
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div className="flex items-start gap-2">
+            <Target className="mt-0.5 h-5 w-5 shrink-0 text-emerald-400" />
+            <div>
+              <h3 className="text-base font-bold text-white">Rebalanceamento Inteligente do Aporte Mensal</h3>
+              <p className="mt-1 text-xs text-slate-400">
+                Sugestões com base no valor atual da carteira e no aporte mensal configurado.
+              </p>
+            </div>
+          </div>
+          <div className="rounded-xl border border-emerald-500/25 bg-emerald-500/10 px-4 py-2">
+            <p className="text-[10px] uppercase tracking-wide text-emerald-200">Aporte do mês</p>
+            <p className="mt-0.5 text-lg font-bold text-emerald-300">{formatBRL(rebalanceamento.aporteMensal)}</p>
+          </div>
+        </div>
+
+        <div className="grid grid-cols-1 gap-3 md:grid-cols-3">
+          {rebalanceamento.classes.map((classe) => (
+            <div key={classe.id} className="rounded-xl border border-slate-800 bg-slate-950/60 p-4">
+              <div className="flex items-center justify-between gap-2">
+                <p className="text-sm font-semibold text-white">{classe.nome}</p>
+                <span className="h-2.5 w-2.5 rounded-full" style={{ backgroundColor: classe.cor }} />
+              </div>
+              <div className="mt-3 grid grid-cols-2 gap-2">
+                <div>
+                  <p className="text-[10px] uppercase tracking-wide text-slate-500">Meta</p>
+                  <p className="mt-0.5 text-sm font-bold text-slate-200">{formatarPercentual(classe.metaPercentual)}</p>
+                </div>
+                <div>
+                  <p className="text-[10px] uppercase tracking-wide text-slate-500">Atual real</p>
+                  <p className="mt-0.5 text-sm font-bold text-slate-200">{formatarPercentual(classe.percentualAtual)}</p>
+                </div>
+              </div>
+              <p className="mt-2 text-[11px] text-slate-400">Posição atual: {formatBRL(classe.valorAtual)}</p>
+              <div className="mt-3 border-t border-slate-800 pt-3">
+                <p className="text-[10px] uppercase tracking-wide text-slate-500">Direcionar do aporte</p>
+                <p className="mt-0.5 text-lg font-bold text-emerald-300">{formatBRL(classe.aporteSugerido)}</p>
+              </div>
+            </div>
+          ))}
+        </div>
+
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+          {[
+            { id: 'fiis', nome: 'Melhor oportunidade em FIIs', ativo: rebalanceamento.melhoresOportunidades.fiis },
+            { id: 'acoes', nome: 'Melhor oportunidade em Ações', ativo: rebalanceamento.melhoresOportunidades.acoes },
+          ].map((item) => (
+            <div key={item.id} className="flex items-center justify-between gap-3 rounded-xl border border-amber-500/20 bg-amber-500/5 p-3.5">
+              <div className="flex min-w-0 items-center gap-2">
+                <Sparkles className="h-4 w-4 shrink-0 text-amber-400" />
+                <div className="min-w-0">
+                  <p className="text-[10px] text-slate-400">{item.nome}</p>
+                  <p className="truncate text-sm font-bold text-white">
+                    {item.ativo ? `${item.ativo.ticker} · Nota ${item.ativo.score}/100` : 'Sem ativo disponível'}
+                  </p>
+                </div>
+              </div>
+              {item.ativo && (
+                <p className="shrink-0 text-xs font-semibold text-amber-300">{formatBRL(item.ativo.preco)}</p>
+              )}
+            </div>
+          ))}
+        </div>
+      </section>
 
       <div className="bg-slate-900/80 border border-slate-800 rounded-2xl p-6">
         <div className="flex items-center gap-2 mb-5">
