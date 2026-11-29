@@ -72,6 +72,7 @@ const INITIAL_DATA = {
     { id: 2, tipo: 'saida', desc: 'Insumos e Embalagens', valor: 980 },
   ],
   movimentosCartoes: [],
+  comprasCartao: [],
   comprasParceladas: [],
 };
 
@@ -82,6 +83,8 @@ const dataAtualISO = () => {
   const dia = String(hoje.getDate()).padStart(2, '0');
   return `${ano}-${mes}-${dia}`;
 };
+
+const mesAtualCartoes = () => dataAtualISO().slice(0, 7);
 
 const dataIsoValida = (valor) => {
   if (typeof valor !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(valor)) return false;
@@ -94,17 +97,38 @@ const CATEGORIAS_CARTAO = [
   'Mercado',
   'Obra/Casa',
   'Insumo Doceria',
-  'Contas Fixas',
+  'Casa/Fixos',
   'Lazer',
   'Pessoal',
   'Outros',
 ];
+const MODELOS_CARTAO = [
+  'PicPay',
+  'Nubank',
+  'Mercado Pago',
+  'InfinitePay',
+  'Magazine Luiza / Magalu',
+  'Banco Inter',
+  'Banco Inter Black',
+];
+const CENTROS_CUSTO_CARTAO = ['Casa', 'Márcio', 'Joélia', 'JM Docinhos'];
+const normalizarCategoriaCartao = (categoria) => (
+  categoria === 'Contas Fixas' ? 'Casa/Fixos'
+    : CATEGORIAS_CARTAO.includes(categoria) ? categoria : 'Outros'
+);
 
 const normalizarDados = (dados) => {
   const dadosComPadrao = { ...INITIAL_DATA, ...(dados || {}) };
   const cartoes = Array.isArray(dadosComPadrao.cartoes) ? dadosComPadrao.cartoes : INITIAL_DATA.cartoes;
   const movimentos = Array.isArray(dadosComPadrao.movimentosDoceria) ? dadosComPadrao.movimentosDoceria : [];
   const hoje = dataAtualISO();
+  const mesAtual = mesAtualCartoes();
+  const comprasCartaoSalvas = Array.isArray(dadosComPadrao.comprasCartao)
+    ? dadosComPadrao.comprasCartao
+    : [];
+  const comprasParceladasLegadas = Array.isArray(dadosComPadrao.comprasParceladas)
+    ? dadosComPadrao.comprasParceladas
+    : [];
   const metasAlocacao = {
     ...INITIAL_DATA.metasAlocacao,
     ...(dadosComPadrao.metasAlocacao || {}),
@@ -122,6 +146,26 @@ const normalizarDados = (dados) => {
     cartoes: cartoes.map((cartao, indice) => {
       const padrao = INITIAL_DATA.cartoes[indice] || {};
       const cartaoSeguro = cartao && typeof cartao === 'object' ? cartao : {};
+      const modelo = MODELOS_CARTAO.includes(cartaoSeguro.modelo) ? cartaoSeguro.modelo : 'PicPay';
+      const nomeAntigo = String(cartaoSeguro.nome || '').trim();
+      const titularInferido = /jo[eé]lia/i.test(`${nomeAntigo} ${cartaoSeguro.tag || ''}`)
+        ? 'Joélia'
+        : /márcio|marcio/i.test(`${nomeAntigo} ${cartaoSeguro.tag || ''}`)
+          ? 'Márcio'
+          : 'Márcio';
+      const titular = ['Márcio', 'Joélia'].includes(cartaoSeguro.titular)
+        ? cartaoSeguro.titular
+        : titularInferido;
+      const funcao = String(cartaoSeguro.funcao || cartaoSeguro.tag || '').trim() || 'Uso geral';
+      const apelido = String(cartaoSeguro.apelido || nomeAntigo || '').trim();
+      const limiteTotal = Number.isFinite(Number(cartaoSeguro.limiteTotal))
+        ? Math.max(0, Number(cartaoSeguro.limiteTotal))
+        : Number.isFinite(Number(cartaoSeguro.meta))
+          ? Math.max(0, Number(cartaoSeguro.meta))
+          : Number(padrao.meta) || 0;
+      const manualMes = cartaoSeguro.picpayContagemManualMes === mesAtual
+        ? Math.max(0, Math.trunc(Number(cartaoSeguro.picpayContagemManual) || 0))
+        : 0;
       const diaSeguro = (valor, fallback) => (
         Number.isInteger(Number(valor)) && Number(valor) >= 1 && Number(valor) <= 31
           ? Number(valor)
@@ -130,8 +174,22 @@ const normalizarDados = (dados) => {
       return {
         ...padrao,
         ...cartaoSeguro,
+        modelo,
+        apelido,
+        titular,
+        funcao,
+        nome: apelido || `${modelo} • ${titular}`,
+        tag: funcao,
+        limiteTotal,
+        meta: limiteTotal,
+        gasto: Math.max(0, Number(cartaoSeguro.gasto ?? padrao.gasto) || 0),
+        gastoComprasNovasMes: Math.max(0, Number(cartaoSeguro.gastoComprasNovasMes) || 0),
+        ativo: cartaoSeguro.ativo !== false,
         diaFechamento: diaSeguro(cartaoSeguro.diaFechamento, padrao.diaFechamento || 1),
         diaVencimento: diaSeguro(cartaoSeguro.diaVencimento, padrao.diaVencimento || 10),
+        picpayContagemManual: manualMes,
+        picpayContagemManualMes: mesAtual,
+        picpayContagemZeradaAte: Math.max(0, Number(cartaoSeguro.picpayContagemZeradaAte) || 0),
       };
     }),
     movimentosDoceria: movimentos.map((movimento) => {
@@ -146,20 +204,70 @@ const normalizarDados = (dados) => {
         const movimentoSeguro = movimento && typeof movimento === 'object' ? movimento : {};
         return {
           ...movimentoSeguro,
-          categoria: CATEGORIAS_CARTAO.includes(movimentoSeguro.categoria) ? movimentoSeguro.categoria : 'Outros',
+          cartaoId: Number.isFinite(Number(movimentoSeguro.cartaoId))
+            ? Number(movimentoSeguro.cartaoId)
+            : cartoes[0]?.id ?? 1,
+          categoria: normalizarCategoriaCartao(movimentoSeguro.categoria),
+          centroCusto: CENTROS_CUSTO_CARTAO.includes(movimentoSeguro.centroCusto)
+            ? movimentoSeguro.centroCusto
+            : 'Casa',
           dataISO: dataIsoValida(movimentoSeguro.dataISO) ? movimentoSeguro.dataISO : hoje,
         };
       })
       : [],
-    comprasParceladas: Array.isArray(dadosComPadrao.comprasParceladas)
-      ? dadosComPadrao.comprasParceladas.map((compra) => {
+    comprasCartao: [
+      ...comprasCartaoSalvas.map((compra, indice) => {
         const compraSegura = compra && typeof compra === 'object' ? compra : {};
+        const tipo = compraSegura.tipo === 'parcelada' ? 'parcelada' : 'avista';
+        const parcelaAtual = Math.max(1, Math.trunc(Number(compraSegura.parcelaAtual) || 1));
+        const totalParcelas = tipo === 'parcelada'
+          ? Math.max(parcelaAtual, Math.trunc(Number(compraSegura.totalParcelas) || parcelaAtual))
+          : 1;
         return {
           ...compraSegura,
-          categoria: CATEGORIAS_CARTAO.includes(compraSegura.categoria) ? compraSegura.categoria : 'Outros',
+          id: compraSegura.id ?? `compra-${indice}`,
+          cartaoId: Number.isFinite(Number(compraSegura.cartaoId))
+            ? Number(compraSegura.cartaoId)
+            : cartoes[0]?.id ?? 1,
+          descricao: String(compraSegura.descricao || 'Compra no cartão'),
+          tipo,
+          valorParcela: Math.max(0, Number(compraSegura.valorParcela ?? compraSegura.valor) || 0),
+          parcelaAtual,
+          totalParcelas,
+          categoria: normalizarCategoriaCartao(compraSegura.categoria),
+          centroCusto: CENTROS_CUSTO_CARTAO.includes(compraSegura.centroCusto)
+            ? compraSegura.centroCusto
+            : 'Casa',
+          dataISO: dataIsoValida(compraSegura.dataISO) ? compraSegura.dataISO : hoje,
+          reembolsadoMes: typeof compraSegura.reembolsadoMes === 'string'
+            ? compraSegura.reembolsadoMes
+            : '',
         };
-      })
-      : [],
+      }),
+      ...comprasParceladasLegadas
+        .filter((compra) => !comprasCartaoSalvas.some((salva) => salva?.id === compra?.id))
+        .map((compra, indice) => {
+          const compraSegura = compra && typeof compra === 'object' ? compra : {};
+          const parcelaAtual = Math.max(1, Math.trunc(Number(compraSegura.parcelaAtual) || 1));
+          const totalParcelas = Math.max(parcelaAtual, Math.trunc(Number(compraSegura.totalParcelas) || parcelaAtual));
+          return {
+            id: compraSegura.id ?? `parcela-legada-${indice}`,
+            cartaoId: Number.isFinite(Number(compraSegura.cartaoId))
+              ? Number(compraSegura.cartaoId)
+              : cartoes[0]?.id ?? 1,
+            descricao: String(compraSegura.descricao || 'Compra parcelada'),
+            tipo: 'parcelada',
+            valorParcela: Math.max(0, Number(compraSegura.valorParcela) || 0),
+            parcelaAtual,
+            totalParcelas,
+            categoria: normalizarCategoriaCartao(compraSegura.categoria),
+            centroCusto: 'Casa',
+            dataISO: dataIsoValida(compraSegura.dataISO) ? compraSegura.dataISO : hoje,
+            reembolsadoMes: '',
+          };
+        }),
+    ],
+    comprasParceladas: [],
     metasAlocacao: metasValidas
       ? {
         tesouro: Number(metasAlocacao.tesouro),
@@ -235,8 +343,6 @@ export default function App() {
   const [tokenInput, setTokenInput] = useState('');
 
   // Modais gerais
-  const [modalCartao, setModalCartao] = useState(null);
-  const [modalAcerto, setModalAcerto] = useState(false);
   const [modalDoceria, setModalDoceria] = useState(false);
   const [modalAporte, setModalAporte] = useState(false);
 
@@ -248,10 +354,8 @@ export default function App() {
 
   // Formulários gerais
   const [valorInput, setValorInput] = useState('');
-  const [categoriaCartao, setCategoriaCartao] = useState('Outros');
   const [descInput, setDescInput] = useState('');
   const [tipoDoceria, setTipoDoceria] = useState('entrada');
-  const [cartaoOrigemAcerto, setCartaoOrigemAcerto] = useState(1);
 
   // Simulador Renda Futura
   const [aporteSimulador, setAporteSimulador] = useState(2123);
@@ -869,73 +973,239 @@ export default function App() {
     }
   };
 
-  const lancarGastoCartao = (e) => {
-    e.preventDefault();
-    const v = parseFloat(valorInput.replace(',', '.'));
-    if (!v || v <= 0) return;
-    const lancamento = {
-      id: Date.now(),
-      cartaoId: modalCartao.id,
-      descricao: String(descInput || '').trim() || 'Gasto no cartão',
-      valor: v,
-      categoria: CATEGORIAS_CARTAO.includes(categoriaCartao) ? categoriaCartao : 'Outros',
-      dataISO: dataAtualISO(),
+  const salvarCartao = (formulario) => {
+    const modelo = String(formulario?.modelo || '');
+    const titular = String(formulario?.titular || '');
+    const funcao = String(formulario?.funcao || '').trim();
+    const limiteTotal = Number(formulario?.limiteTotal);
+    const diaFechamento = Number(formulario?.diaFechamento);
+    const diaVencimento = Number(formulario?.diaVencimento);
+    if (
+      !MODELOS_CARTAO.includes(modelo) ||
+      !['Márcio', 'Joélia'].includes(titular) ||
+      !funcao ||
+      !Number.isFinite(limiteTotal) || limiteTotal < 0 ||
+      !Number.isInteger(diaFechamento) || diaFechamento < 1 || diaFechamento > 31 ||
+      !Number.isInteger(diaVencimento) || diaVencimento < 1 || diaVencimento > 31
+    ) return false;
+
+    const id = formulario.id ?? Date.now();
+    const apelido = String(formulario.apelido || '').trim();
+    const cartaoSalvo = {
+      ...formulario,
+      id,
+      modelo,
+      apelido,
+      titular,
+      funcao,
+      tag: funcao,
+      nome: apelido || `${modelo} • ${titular}`,
+      limiteTotal,
+      meta: limiteTotal,
+      diaFechamento,
+      diaVencimento,
+      ativo: true,
+    };
+    setDados((prev) => {
+      const existe = prev.cartoes.some((cartao) => cartao.id === id);
+      return {
+        ...prev,
+        cartoes: existe
+          ? prev.cartoes.map((cartao) => cartao.id === id ? { ...cartao, ...cartaoSalvo } : cartao)
+          : [...prev.cartoes, {
+            ...cartaoSalvo,
+            gasto: 0,
+            gastoComprasNovasMes: 0,
+            picpayContagemManual: 0,
+            picpayContagemManualMes: mesAtualCartoes(),
+            picpayContagemZeradaAte: 0,
+          }],
+      };
+    });
+    return true;
+  };
+
+  const removerCartao = (cartaoId) => {
+    const cartao = dados.cartoes.find((item) => item.id === cartaoId);
+    if (!cartao || !window.confirm(
+      `Excluir ${cartao.nome} e os lançamentos vinculados a este cartão?`
+    )) return;
+    setDados((prev) => ({
+      ...prev,
+      cartoes: prev.cartoes.map((item) => item.id === cartaoId
+        ? { ...item, ativo: false, gasto: 0, gastoComprasNovasMes: 0 }
+        : item),
+      comprasCartao: (prev.comprasCartao || []).filter((compra) => compra.cartaoId !== cartaoId),
+      comprasParceladas: (prev.comprasParceladas || []).filter((compra) => compra.cartaoId !== cartaoId),
+      movimentosCartoes: (prev.movimentosCartoes || []).filter((item) => item.cartaoId !== cartaoId),
+    }));
+  };
+
+  const registrarCompraCartao = (compra) => {
+    const cartaoId = Number(compra?.cartaoId);
+    const cartao = dados.cartoes.find((item) => item.id === cartaoId && item.ativo !== false);
+    const tipo = compra?.tipo === 'parcelada' ? 'parcelada' : 'avista';
+    const valorParcela = Number(compra?.valorParcela);
+    const parcelaAtual = tipo === 'parcelada' ? Number(compra?.parcelaAtual) : 1;
+    const totalParcelas = tipo === 'parcelada' ? Number(compra?.totalParcelas) : 1;
+    const descricao = String(compra?.descricao || '').trim();
+    const categoria = normalizarCategoriaCartao(compra?.categoria);
+    const centroCusto = CENTROS_CUSTO_CARTAO.includes(compra?.centroCusto)
+      ? compra.centroCusto
+      : 'Casa';
+    if (
+      !cartao ||
+      !descricao ||
+      !Number.isFinite(valorParcela) || valorParcela <= 0 ||
+      !Number.isInteger(parcelaAtual) || parcelaAtual < 1 ||
+      !Number.isInteger(totalParcelas) || totalParcelas < parcelaAtual
+    ) return false;
+
+    const id = Date.now();
+    const dataISO = dataAtualISO();
+    const registro = {
+      id,
+      cartaoId,
+      descricao,
+      tipo,
+      valorParcela,
+      parcelaAtual,
+      totalParcelas,
+      categoria,
+      centroCusto,
+      dataISO,
+      reembolsadoMes: '',
     };
     setDados((prev) => ({
       ...prev,
-      cartoes: prev.cartoes.map((c) => (c.id === modalCartao.id ? { ...c, gasto: c.gasto + v } : c)),
-      movimentosCartoes: [...(prev.movimentosCartoes || []), lancamento],
+      cartoes: prev.cartoes.map((item) => item.id === cartaoId
+        ? {
+          ...item,
+          gasto: (Number(item.gasto) || 0) + valorParcela,
+          gastoComprasNovasMes: (Number(item.gastoComprasNovasMes) || 0) + valorParcela,
+        }
+        : item),
+      comprasCartao: [...(prev.comprasCartao || []), registro],
+      movimentosCartoes: [
+        ...(prev.movimentosCartoes || []),
+        {
+          id,
+          cartaoId,
+          descricao,
+          valor: valorParcela,
+          categoria,
+          centroCusto,
+          dataISO,
+        },
+      ],
     }));
-    setValorInput('');
-    setDescInput('');
-    setCategoriaCartao('Outros');
-    setModalCartao(null);
+    return true;
   };
 
-  const zerarFaturas = () => {
-    if (!window.confirm('Deseja zerar o gasto atual dos 4 cartões para iniciar um novo mês?')) return;
-    setDados((prev) => ({ ...prev, cartoes: prev.cartoes.map((c) => ({ ...c, gasto: 0 })) }));
+  const removerCompraCartao = (compraId) => {
+    const compra = dados.comprasCartao.find((item) => item.id === compraId);
+    if (!compra) return;
+    const mesAtual = mesAtualCartoes();
+    const valorFaturaAtual = compra.tipo === 'parcelada'
+      ? compra.parcelaAtual <= compra.totalParcelas ? compra.valorParcela : 0
+      : compra.dataISO?.startsWith(`${mesAtual}-`) ? compra.valorParcela : 0;
+    setDados((prev) => ({
+      ...prev,
+      cartoes: prev.cartoes.map((cartao) => cartao.id === compra.cartaoId
+        ? {
+          ...cartao,
+          gasto: Math.max(0, (Number(cartao.gasto) || 0) - valorFaturaAtual),
+          gastoComprasNovasMes: Math.max(
+            0,
+            (Number(cartao.gastoComprasNovasMes) || 0) - valorFaturaAtual
+          ),
+        }
+        : cartao),
+      comprasCartao: prev.comprasCartao.filter((item) => item.id !== compraId),
+      movimentosCartoes: prev.movimentosCartoes.filter((item) => item.id !== compraId),
+    }));
   };
 
-  const atualizarDiaCartao = (cartaoId, campo, valor) => {
-    const dia = Math.max(1, Math.min(31, Math.trunc(Number(valor) || 1)));
+  const contarCompraPicPay = (cartaoId) => {
     setDados((prev) => ({
       ...prev,
       cartoes: prev.cartoes.map((cartao) => (
-        cartao.id === cartaoId ? { ...cartao, [campo]: dia } : cartao
+        cartao.id === cartaoId && cartao.modelo === 'PicPay'
+          ? {
+            ...cartao,
+            picpayContagemManual: (cartao.picpayContagemManualMes === mesAtualCartoes()
+              ? Number(cartao.picpayContagemManual) || 0
+              : 0) + 1,
+            picpayContagemManualMes: mesAtualCartoes(),
+          }
+          : cartao
       )),
     }));
   };
 
-  const adicionarCompraParcelada = (compra) => {
-    const descricao = String(compra?.descricao || '').trim();
-    const cartaoId = Number(compra.cartaoId);
-    const valorParcela = Number(compra.valorParcela);
-    const parcelaAtual = Number(compra.parcelaAtual);
-    const totalParcelas = Number(compra.totalParcelas);
-    if (
-      !descricao || !dados.cartoes.some((cartao) => cartao.id === cartaoId) ||
-      !Number.isFinite(valorParcela) || valorParcela <= 0 ||
-      !Number.isInteger(parcelaAtual) || parcelaAtual < 1 ||
-      !Number.isInteger(totalParcelas) || totalParcelas < parcelaAtual
-    ) return;
-
+  const fazerAcertoJMCartao = (cartaoId) => {
+    const mesAtual = mesAtualCartoes();
+    const elegiveis = dados.comprasCartao.filter((compra) => (
+      compra.cartaoId === cartaoId &&
+      compra.centroCusto === 'JM Docinhos' &&
+      compra.reembolsadoMes !== mesAtual &&
+      (compra.tipo === 'parcelada'
+        ? compra.parcelaAtual <= compra.totalParcelas
+        : compra.dataISO?.startsWith(`${mesAtual}-`))
+    ));
+    const valorReembolso = elegiveis.reduce((total, compra) => total + compra.valorParcela, 0);
+    if (valorReembolso <= 0 || valorReembolso > Number(dados.doceriaSaldo || 0)) return false;
+    const ids = new Set(elegiveis.map((compra) => compra.id));
     setDados((prev) => ({
       ...prev,
-      comprasParceladas: [
-        ...(prev.comprasParceladas || []),
-        {
-          id: Date.now(),
-          descricao,
-          cartaoId,
-          valorParcela,
-          parcelaAtual,
-          totalParcelas,
-          categoria: CATEGORIAS_CARTAO.includes(compra.categoria) ? compra.categoria : 'Outros',
-          dataISO: dataAtualISO(),
-        },
-      ],
+      doceriaSaldo: Math.max(0, Number(prev.doceriaSaldo) - valorReembolso),
+      comprasCartao: prev.comprasCartao.map((compra) => (
+        ids.has(compra.id) ? { ...compra, reembolsadoMes: mesAtual } : compra
+      )),
     }));
+    return true;
+  };
+
+  const virarMesCartoes = () => {
+    if (!window.confirm(
+      'Virar o mês limpará compras à vista do mês e avançará uma parcela de cada compra parcelada. Continuar?'
+    )) return;
+    const mesAtual = mesAtualCartoes();
+    setDados((prev) => {
+      const comprasCartao = prev.comprasCartao.flatMap((compra) => {
+        if (compra.tipo !== 'parcelada') {
+          return compra.dataISO?.startsWith(`${mesAtual}-`) ? [] : [compra];
+        }
+        const proximaParcela = Number(compra.parcelaAtual) + 1;
+        return proximaParcela > Number(compra.totalParcelas)
+          ? []
+          : [{ ...compra, parcelaAtual: proximaParcela, reembolsadoMes: '' }];
+      });
+      const gastoPorCartao = new Map();
+      for (const compra of comprasCartao) {
+        if (compra.tipo !== 'parcelada') continue;
+        gastoPorCartao.set(
+          compra.cartaoId,
+          (gastoPorCartao.get(compra.cartaoId) || 0) + Number(compra.valorParcela || 0)
+        );
+      }
+      return {
+        ...prev,
+        cartoes: prev.cartoes.map((cartao) => {
+          const gasto = gastoPorCartao.get(cartao.id) || 0;
+          return {
+            ...cartao,
+            gasto,
+            gastoComprasNovasMes: gasto,
+            picpayContagemManual: 0,
+            picpayContagemManualMes: mesAtual,
+            picpayContagemZeradaAte: Date.now(),
+          };
+        }),
+        comprasCartao,
+        comprasParceladas: [],
+      };
+    });
   };
 
   const atualizarSaldoConta = (campo, valor) => {
@@ -957,45 +1227,6 @@ export default function App() {
     setDados((prev) => ({ ...prev, reservaPicPay: 10000 }));
     setAporteDoDia(aporteAtual + excedente);
     setAba('investir');
-  };
-
-  const avancarParcela = (compraId) => {
-    setDados((prev) => ({
-      ...prev,
-      comprasParceladas: (prev.comprasParceladas || [])
-        .flatMap((compra) => {
-          if (compra.id !== compraId) return [compra];
-          const atual = Number(compra.parcelaAtual) || 1;
-          const total = Number(compra.totalParcelas) || atual;
-          return atual >= total ? [] : [{ ...compra, parcelaAtual: atual + 1 }];
-        }),
-    }));
-  };
-
-  const removerCompraParcelada = (compraId) => {
-    setDados((prev) => ({
-      ...prev,
-      comprasParceladas: (prev.comprasParceladas || []).filter((compra) => compra.id !== compraId),
-    }));
-  };
-
-  const fazerAcertoDoceria = (e) => {
-    e.preventDefault();
-    const v = parseFloat(valorInput.replace(',', '.'));
-    if (!v || v <= 0) return;
-    setDados((prev) => ({
-      ...prev,
-      doceriaSaldo: Math.max(0, prev.doceriaSaldo - v),
-      cartoes: prev.cartoes.map((c) =>
-        c.id === Number(cartaoOrigemAcerto) ? { ...c, gasto: Math.max(0, c.gasto - v) } : c
-      ),
-      movimentosDoceria: [
-        { id: Date.now(), tipo: 'saida', desc: `Acerto Interno → Cartão ${cartaoOrigemAcerto}`, valor: v, dataISO: dataAtualISO() },
-        ...prev.movimentosDoceria,
-      ],
-    }));
-    setValorInput('');
-    setModalAcerto(false);
   };
 
   const lancarMovimentoDoceria = (e) => {
@@ -1240,14 +1471,16 @@ export default function App() {
           {aba === 'cartoes' && (
             <CartoesTab
               dados={dados}
-              onZerarFaturas={zerarFaturas}
-              onAbrirAcerto={() => setModalAcerto(true)}
-              onSelecionarCartao={setModalCartao}
-              onAtualizarDiaCartao={atualizarDiaCartao}
-              onAdicionarCompraParcelada={adicionarCompraParcelada}
-              onAvancarParcela={avancarParcela}
-              onRemoverCompraParcelada={removerCompraParcelada}
               categorias={CATEGORIAS_CARTAO}
+              centrosCusto={CENTROS_CUSTO_CARTAO}
+              modelos={MODELOS_CARTAO}
+              onSalvarCartao={salvarCartao}
+              onRemoverCartao={removerCartao}
+              onRegistrarCompra={registrarCompraCartao}
+              onRemoverCompra={removerCompraCartao}
+              onVirarMes={virarMesCartoes}
+              onContarCompraPicPay={contarCompraPicPay}
+              onFazerAcertoJM={fazerAcertoJMCartao}
             />
           )}
 
@@ -1454,69 +1687,6 @@ export default function App() {
             />
             <button type="submit" className="w-full py-3 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold cursor-pointer">
               Salvar e Sincronizar B3 Agora
-            </button>
-          </form>
-        </div>
-      )}
-
-      {/* MODAL: LANÇAR NO CARTÃO */}
-      {modalCartao && (
-        <div className="fixed inset-0 bg-black/70 flex items-center justify-center z-50 p-4">
-          <form onSubmit={lancarGastoCartao} className="w-full max-w-sm bg-slate-900 border border-slate-700 rounded-2xl p-6 space-y-4">
-            <div className="flex justify-between items-center">
-              <h3 className="font-bold text-white">Lançar em {modalCartao.nome}</h3>
-              <button type="button" onClick={() => setModalCartao(null)}><X className="w-5 h-5 text-slate-400" /></button>
-            </div>
-            <input
-              type="number" step="0.01" required placeholder="Valor (ex: 150.00)"
-              value={valorInput} onChange={(e) => setValorInput(e.target.value)}
-              className="w-full bg-slate-950 border border-slate-700 rounded-xl px-4 py-3 text-white outline-none focus:border-emerald-500"
-            />
-            <input
-              type="text"
-              maxLength="80"
-              placeholder="Descrição (opcional)"
-              value={descInput}
-              onChange={(e) => setDescInput(e.target.value)}
-              className="w-full bg-slate-950 border border-slate-700 rounded-xl px-4 py-3 text-white outline-none focus:border-emerald-500"
-            />
-            <select
-              value={categoriaCartao}
-              onChange={(e) => setCategoriaCartao(e.target.value)}
-              aria-label="Categoria do gasto"
-              className="w-full bg-slate-950 border border-slate-700 rounded-xl px-3 py-3 text-sm text-white"
-            >
-              {CATEGORIAS_CARTAO.map((categoria) => <option key={categoria}>{categoria}</option>)}
-            </select>
-            <button type="submit" className="w-full py-3 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold cursor-pointer">
-              Adicionar Gasto
-            </button>
-          </form>
-        </div>
-      )}
-
-      {/* MODAL: ACERTO INTERNO JM DOCINHOS */}
-      {modalAcerto && (
-        <div className="fixed inset-0 bg-black/70 flex items-center justify-center z-50 p-4">
-          <form onSubmit={fazerAcertoDoceria} className="w-full max-w-sm bg-slate-900 border border-slate-700 rounded-2xl p-6 space-y-4">
-            <div className="flex justify-between items-center">
-              <h3 className="font-bold text-white">Acerto Interno JM Docinhos</h3>
-              <button type="button" onClick={() => setModalAcerto(false)}><X className="w-5 h-5 text-slate-400" /></button>
-            </div>
-            <p className="text-xs text-slate-400">Abate o gasto do cartão escolhido usando o saldo do cofrinho da JM Docinhos:</p>
-            <select
-              value={cartaoOrigemAcerto} onChange={(e) => setCartaoOrigemAcerto(e.target.value)}
-              className="w-full bg-slate-950 border border-slate-700 rounded-xl px-3 py-3 text-white text-sm"
-            >
-              {dados.cartoes.map((c) => <option key={c.id} value={c.id}>{c.nome} ({c.tag})</option>)}
-            </select>
-            <input
-              type="number" step="0.01" required placeholder="Valor do reembolso (R$)"
-              value={valorInput} onChange={(e) => setValorInput(e.target.value)}
-              className="w-full bg-slate-950 border border-slate-700 rounded-xl px-4 py-3 text-white outline-none focus:border-emerald-500"
-            />
-            <button type="submit" className="w-full py-3 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold cursor-pointer">
-              Confirmar Acerto
             </button>
           </form>
         </div>
