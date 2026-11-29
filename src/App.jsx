@@ -60,6 +60,15 @@ const INITIAL_DATA = {
   mercadoPagoSaldo: 0,
   doceriaSaldo: 3908.53,
   doceriaTeto: 50000,
+  contas: {
+    picpayMarcio121: { saldo: 10010.09, regra121CumpridaMes: false },
+    picpayJMDocinhos: { saldo: 3908.53 },
+    picpayJoelia110: { saldo: 0 },
+    nubankMarcio: { saldo: 0 },
+    nubankJoelia: { saldo: 1100 },
+    bancoInter: { somenteLeitura: true },
+    mercadoPago: { saldo: 0 },
+  },
   fundoObra: 1200,
   cartoes: [
     { id: 1, nome: 'Cartão 1 • Márcio', tag: 'Casa & Família', gasto: 5200, meta: 8000, diaFechamento: 1, diaVencimento: 10, cor: 'from-emerald-500 to-amber-400' },
@@ -119,10 +128,55 @@ const normalizarCategoriaCartao = (categoria) => (
 
 const normalizarDados = (dados) => {
   const dadosComPadrao = { ...INITIAL_DATA, ...(dados || {}) };
+  const contasSalvas = dados?.contas && typeof dados.contas === 'object' &&
+    !Array.isArray(dados.contas) ? dados.contas : null;
+  const saldoSeguro = (valor, fallback) => (
+    valor !== null && valor !== '' && Number.isFinite(Number(valor)) && Number(valor) >= 0
+      ? Number(valor)
+      : fallback
+  );
+  const mesAtual = mesAtualCartoes();
+  const reservaLegada = saldoSeguro(dadosComPadrao.reservaPicPay, INITIAL_DATA.reservaPicPay);
+  const nubankLegado = saldoSeguro(dadosComPadrao.nubankSaldo, INITIAL_DATA.nubankSaldo);
+  const mercadoPagoLegado = saldoSeguro(dadosComPadrao.mercadoPagoSaldo, INITIAL_DATA.mercadoPagoSaldo);
+  const doceriaSaldo = saldoSeguro(dadosComPadrao.doceriaSaldo, INITIAL_DATA.doceriaSaldo);
+  const saldoPicPay121 = contasSalvas
+    ? saldoSeguro(contasSalvas.picpayMarcio121?.saldo, reservaLegada)
+    : reservaLegada;
+  const saldoNubankMarcio = contasSalvas
+    ? saldoSeguro(contasSalvas.nubankMarcio?.saldo, 0)
+    : 0;
+  const saldoNubankJoelia = contasSalvas
+    ? saldoSeguro(contasSalvas.nubankJoelia?.saldo, nubankLegado)
+    : nubankLegado;
+  const saldoPicPayJoelia = saldoSeguro(contasSalvas?.picpayJoelia110?.saldo, 0);
+  const saldoMercadoPago = contasSalvas
+    ? saldoSeguro(contasSalvas.mercadoPago?.saldo, mercadoPagoLegado)
+    : mercadoPagoLegado;
+  const contaSalva = (chave) => (
+    contasSalvas?.[chave] && typeof contasSalvas[chave] === 'object' &&
+    !Array.isArray(contasSalvas[chave]) ? contasSalvas[chave] : {}
+  );
+  const contas = {
+    ...INITIAL_DATA.contas,
+    picpayMarcio121: {
+      ...INITIAL_DATA.contas.picpayMarcio121,
+      ...contaSalva('picpayMarcio121'),
+      saldo: saldoPicPay121,
+      regra121CumpridaMes: contaSalva('picpayMarcio121').regra121Mes === mesAtual &&
+        contaSalva('picpayMarcio121').regra121CumpridaMes === true,
+      regra121Mes: contaSalva('picpayMarcio121').regra121Mes || '',
+    },
+    picpayJMDocinhos: { ...contaSalva('picpayJMDocinhos'), saldo: doceriaSaldo },
+    picpayJoelia110: { ...contaSalva('picpayJoelia110'), saldo: saldoPicPayJoelia },
+    nubankMarcio: { ...contaSalva('nubankMarcio'), saldo: saldoNubankMarcio },
+    nubankJoelia: { ...contaSalva('nubankJoelia'), saldo: saldoNubankJoelia },
+    bancoInter: { ...contaSalva('bancoInter'), somenteLeitura: true },
+    mercadoPago: { ...contaSalva('mercadoPago'), saldo: saldoMercadoPago },
+  };
   const cartoes = Array.isArray(dadosComPadrao.cartoes) ? dadosComPadrao.cartoes : INITIAL_DATA.cartoes;
   const movimentos = Array.isArray(dadosComPadrao.movimentosDoceria) ? dadosComPadrao.movimentosDoceria : [];
   const hoje = dataAtualISO();
-  const mesAtual = mesAtualCartoes();
   const comprasCartaoSalvas = Array.isArray(dadosComPadrao.comprasCartao)
     ? dadosComPadrao.comprasCartao
     : [];
@@ -143,6 +197,9 @@ const normalizarDados = (dados) => {
 
   return {
     ...dadosComPadrao,
+    doceriaSaldo,
+    reservaPicPay: saldoPicPay121,
+    contas,
     cartoes: cartoes.map((cartao, indice) => {
       const padrao = INITIAL_DATA.cartoes[indice] || {};
       const cartaoSeguro = cartao && typeof cartao === 'object' ? cartao : {};
@@ -275,19 +332,11 @@ const normalizarDados = (dados) => {
         acoes: Number(metasAlocacao.acoes),
       }
       : INITIAL_DATA.metasAlocacao,
-    nubankSaldo: dadosComPadrao.nubankSaldo !== null &&
-      dadosComPadrao.nubankSaldo !== '' &&
-      Number.isFinite(Number(dadosComPadrao.nubankSaldo))
-      ? Number(dadosComPadrao.nubankSaldo)
-      : INITIAL_DATA.nubankSaldo,
+    nubankSaldo: saldoNubankMarcio + saldoNubankJoelia,
     nubankDestino: ['folga', 'aportar'].includes(dadosComPadrao.nubankDestino)
       ? dadosComPadrao.nubankDestino
       : INITIAL_DATA.nubankDestino,
-    mercadoPagoSaldo: dadosComPadrao.mercadoPagoSaldo !== null &&
-      dadosComPadrao.mercadoPagoSaldo !== '' &&
-      Number.isFinite(Number(dadosComPadrao.mercadoPagoSaldo))
-      ? Number(dadosComPadrao.mercadoPagoSaldo)
-      : INITIAL_DATA.mercadoPagoSaldo,
+    mercadoPagoSaldo: saldoMercadoPago,
   };
 };
 
@@ -768,7 +817,10 @@ export default function App() {
     [ativos]
   );
 
-  const gastoCasaTotal = dados.cartoes[0].gasto + dados.cartoes[1].gasto + dados.cartoes[2].gasto;
+  const gastoCasaTotal = (Number(dados.cartoes?.[0]?.gasto) || 0) +
+    (Number(dados.cartoes?.[1]?.gasto) || 0) +
+    (Number(dados.cartoes?.[2]?.gasto) || 0);
+  const saldoBancoInter = (Number(dados.tesouroSaldo) || 0) + fiisValorMercado + acoesValorMercado;
   const patrimonioPessoal = dados.reservaPicPay + fiisValorMercado + acoesValorMercado + dados.tesouroSaldo;
   const abaAtual = MENU_ITENS.find((m) => m.id === aba);
 
@@ -1159,6 +1211,13 @@ export default function App() {
     setDados((prev) => ({
       ...prev,
       doceriaSaldo: Math.max(0, Number(prev.doceriaSaldo) - valorReembolso),
+      contas: {
+        ...(prev.contas || INITIAL_DATA.contas),
+        picpayJMDocinhos: {
+          ...(prev.contas || INITIAL_DATA.contas).picpayJMDocinhos,
+          saldo: Math.max(0, Number(prev.doceriaSaldo) - valorReembolso),
+        },
+      },
       comprasCartao: prev.comprasCartao.map((compra) => (
         ids.has(compra.id) ? { ...compra, reembolsadoMes: mesAtual } : compra
       )),
@@ -1211,36 +1270,83 @@ export default function App() {
   const atualizarSaldoConta = (campo, valor) => {
     const saldo = Number(valor);
     if (!Number.isFinite(saldo) || saldo < 0) return;
-    setDados((prev) => ({ ...prev, [campo]: saldo }));
+    setDados((prev) => {
+      const contas = prev.contas || INITIAL_DATA.contas;
+      if (campo === 'picpayMarcio121') {
+        return {
+          ...prev,
+          reservaPicPay: saldo,
+          contas: {
+            ...contas,
+            picpayMarcio121: { ...contas.picpayMarcio121, saldo },
+          },
+        };
+      }
+      if (campo === 'nubankMarcio' || campo === 'nubankJoelia') {
+        const nubank = { ...contas[campo], saldo };
+        const nubankMarcio = campo === 'nubankMarcio' ? nubank : contas.nubankMarcio;
+        const nubankJoelia = campo === 'nubankJoelia' ? nubank : contas.nubankJoelia;
+        return {
+          ...prev,
+          nubankSaldo: Number(nubankMarcio.saldo) + Number(nubankJoelia.saldo),
+          contas: { ...contas, nubankMarcio, nubankJoelia },
+        };
+      }
+      if (campo === 'mercadoPago') {
+        return {
+          ...prev,
+          mercadoPagoSaldo: saldo,
+          contas: { ...contas, mercadoPago: { ...contas.mercadoPago, saldo } },
+        };
+      }
+      if (campo === 'picpayJoelia110') {
+        return {
+          ...prev,
+          contas: { ...contas, picpayJoelia110: { ...contas.picpayJoelia110, saldo } },
+        };
+      }
+      return prev;
+    });
   };
 
-  const atualizarDestinoNubank = (destino) => {
-    if (!['folga', 'aportar'].includes(destino)) return;
-    setDados((prev) => ({ ...prev, nubankDestino: destino }));
-  };
-
-  const transferirExcedenteReserva = () => {
-    const saldo = Number(dados.reservaPicPay) || 0;
-    const excedente = Math.max(0, saldo - 10000);
-    if (excedente <= 0) return;
-    const aporteAtual = Number(aporteDoDia ?? dados.aporteMensalBase) || 0;
-    setDados((prev) => ({ ...prev, reservaPicPay: 10000 }));
-    setAporteDoDia(aporteAtual + excedente);
-    setAba('investir');
+  const atualizarRegraPicPay121 = (cumprida) => {
+    setDados((prev) => ({
+      ...prev,
+      contas: {
+        ...(prev.contas || INITIAL_DATA.contas),
+        picpayMarcio121: {
+          ...(prev.contas || INITIAL_DATA.contas).picpayMarcio121,
+          regra121CumpridaMes: cumprida === true,
+          regra121Mes: mesAtualCartoes(),
+        },
+      },
+    }));
   };
 
   const lancarMovimentoDoceria = (e) => {
     e.preventDefault();
     const v = parseFloat(valorInput.replace(',', '.'));
     if (!v || v <= 0) return;
-    setDados((prev) => ({
-      ...prev,
-      doceriaSaldo: tipoDoceria === 'entrada' ? prev.doceriaSaldo + v : Math.max(0, prev.doceriaSaldo - v),
-      movimentosDoceria: [
-        { id: Date.now(), tipo: tipoDoceria, desc: descInput || (tipoDoceria === 'entrada' ? 'Venda JM Docinhos' : 'Insumo / Despesa'), valor: v, dataISO: dataAtualISO() },
-        ...prev.movimentosDoceria,
-      ],
-    }));
+    setDados((prev) => {
+      const doceriaSaldo = tipoDoceria === 'entrada'
+        ? prev.doceriaSaldo + v
+        : Math.max(0, prev.doceriaSaldo - v);
+      return {
+        ...prev,
+        doceriaSaldo,
+        contas: {
+          ...(prev.contas || INITIAL_DATA.contas),
+          picpayJMDocinhos: {
+            ...(prev.contas || INITIAL_DATA.contas).picpayJMDocinhos,
+            saldo: doceriaSaldo,
+          },
+        },
+        movimentosDoceria: [
+          { id: Date.now(), tipo: tipoDoceria, desc: descInput || (tipoDoceria === 'entrada' ? 'Venda JM Docinhos' : 'Insumo / Despesa'), valor: v, dataISO: dataAtualISO() },
+          ...prev.movimentosDoceria,
+        ],
+      };
+    });
     setValorInput('');
     setDescInput('');
     setModalDoceria(false);
@@ -1253,25 +1359,49 @@ export default function App() {
       valorRetirada > dados.doceriaSaldo
     ) return false;
 
-    setDados((prev) => ({
-      ...prev,
-      doceriaSaldo: Math.max(0, prev.doceriaSaldo - valorRetirada),
-      reservaPicPay: prev.reservaPicPay + valorRetirada,
-      movimentosDoceria: [
-        { id: Date.now(), tipo: 'retirada', desc: 'Retirada / Pró-labore', valor: valorRetirada, dataISO: dataAtualISO() },
-        ...prev.movimentosDoceria,
-      ],
-    }));
+    setDados((prev) => {
+      const doceriaSaldo = Math.max(0, prev.doceriaSaldo - valorRetirada);
+      const reservaPicPay = prev.reservaPicPay + valorRetirada;
+      const contas = prev.contas || INITIAL_DATA.contas;
+      return {
+        ...prev,
+        doceriaSaldo,
+        reservaPicPay,
+        contas: {
+          ...contas,
+          picpayJMDocinhos: { ...contas.picpayJMDocinhos, saldo: doceriaSaldo },
+          picpayMarcio121: { ...contas.picpayMarcio121, saldo: reservaPicPay },
+        },
+        movimentosDoceria: [
+          { id: Date.now(), tipo: 'retirada', desc: 'Retirada / Pró-labore', valor: valorRetirada, dataISO: dataAtualISO() },
+          ...prev.movimentosDoceria,
+        ],
+      };
+    });
     return true;
   };
 
   const removerMovimentoDoceria = (item) => {
-    setDados((prev) => ({
-      ...prev,
-      doceriaSaldo: item.tipo === 'entrada' ? Math.max(0, prev.doceriaSaldo - item.valor) : prev.doceriaSaldo + item.valor,
-      reservaPicPay: item.tipo === 'retirada' ? Math.max(0, prev.reservaPicPay - item.valor) : prev.reservaPicPay,
-      movimentosDoceria: prev.movimentosDoceria.filter((m) => m.id !== item.id),
-    }));
+    setDados((prev) => {
+      const doceriaSaldo = item.tipo === 'entrada'
+        ? Math.max(0, prev.doceriaSaldo - item.valor)
+        : prev.doceriaSaldo + item.valor;
+      const reservaPicPay = item.tipo === 'retirada'
+        ? Math.max(0, prev.reservaPicPay - item.valor)
+        : prev.reservaPicPay;
+      const contas = prev.contas || INITIAL_DATA.contas;
+      return {
+        ...prev,
+        doceriaSaldo,
+        reservaPicPay,
+        contas: {
+          ...contas,
+          picpayJMDocinhos: { ...contas.picpayJMDocinhos, saldo: doceriaSaldo },
+          picpayMarcio121: { ...contas.picpayMarcio121, saldo: reservaPicPay },
+        },
+        movimentosDoceria: prev.movimentosDoceria.filter((m) => m.id !== item.id),
+      };
+    });
   };
 
   if (authCarregando || (usuarioAutorizado && (uidDadosCarregados !== usuarioUid || !hidratado))) {
@@ -1457,14 +1587,14 @@ export default function App() {
         <main className="flex-1 p-5 lg:p-8 pb-32 lg:pb-10 max-w-7xl w-full mx-auto space-y-6">
           {aba === 'inicio' && (
             <InicioTab
-              key={`${uidDadosCarregados}:${dados.nubankSaldo}:${dados.mercadoPagoSaldo}`}
+              key={`${uidDadosCarregados}:${dados.contas.picpayMarcio121.saldo}:${dados.contas.nubankMarcio.saldo}:${dados.contas.nubankJoelia.saldo}:${dados.contas.mercadoPago.saldo}`}
               dados={dados}
               gastoCasaTotal={gastoCasaTotal}
+              saldoBancoInter={saldoBancoInter}
               ativosAnalisados={ativosAnalisados}
               onAbrirAba={setAba}
               onAtualizarSaldoConta={atualizarSaldoConta}
-              onAtualizarDestinoNubank={atualizarDestinoNubank}
-              onTransferirExcedente={transferirExcedenteReserva}
+              onAtualizarRegraPicPay121={atualizarRegraPicPay121}
             />
           )}
 
