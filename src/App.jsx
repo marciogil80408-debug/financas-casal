@@ -35,7 +35,7 @@ const loadLocalState = () => {
   };
 
   return {
-    dados: load(LOCAL_DATA_KEY, INITIAL_DATA),
+    dados: normalizarDados(load(LOCAL_DATA_KEY, INITIAL_DATA)),
     ativos: load(LOCAL_ASSETS_KEY, INITIAL_ATIVOS),
   };
 };
@@ -59,15 +59,67 @@ const INITIAL_DATA = {
   doceriaTeto: 50000,
   fundoObra: 1200,
   cartoes: [
-    { id: 1, nome: 'Cartão 1 • Márcio', tag: 'Casa & Família', gasto: 5200, meta: 8000, cor: 'from-emerald-500 to-amber-400' },
-    { id: 2, nome: 'Cartão 2 • Márcio', tag: 'Pessoal Márcio', gasto: 320, meta: 500, cor: 'from-emerald-500 to-teal-400' },
-    { id: 3, nome: 'Cartão 3 • Joelia', tag: 'Pessoal Joelia', gasto: 280, meta: 500, cor: 'from-emerald-500 to-teal-400' },
-    { id: 4, nome: 'Cartão 4 • Joelia', tag: 'Exclusivo JM Docinhos', gasto: 1450, meta: 3000, cor: 'from-amber-400 to-emerald-500' },
+    { id: 1, nome: 'Cartão 1 • Márcio', tag: 'Casa & Família', gasto: 5200, meta: 8000, diaFechamento: 1, diaVencimento: 10, cor: 'from-emerald-500 to-amber-400' },
+    { id: 2, nome: 'Cartão 2 • Márcio', tag: 'Pessoal Márcio', gasto: 320, meta: 500, diaFechamento: 1, diaVencimento: 10, cor: 'from-emerald-500 to-teal-400' },
+    { id: 3, nome: 'Cartão 3 • Joelia', tag: 'Pessoal Joelia', gasto: 280, meta: 500, diaFechamento: 1, diaVencimento: 10, cor: 'from-emerald-500 to-teal-400' },
+    { id: 4, nome: 'Cartão 4 • Joelia', tag: 'Exclusivo JM Docinhos', gasto: 1450, meta: 3000, diaFechamento: 1, diaVencimento: 10, cor: 'from-amber-400 to-emerald-500' },
   ],
   movimentosDoceria: [
     { id: 1, tipo: 'entrada', desc: 'Entradas da Doceria (Semana)', valor: 2850 },
     { id: 2, tipo: 'saida', desc: 'Insumos e Embalagens', valor: 980 },
   ],
+  comprasParceladas: [],
+};
+
+const dataAtualISO = () => {
+  const hoje = new Date();
+  const ano = hoje.getFullYear();
+  const mes = String(hoje.getMonth() + 1).padStart(2, '0');
+  const dia = String(hoje.getDate()).padStart(2, '0');
+  return `${ano}-${mes}-${dia}`;
+};
+
+const dataIsoValida = (valor) => {
+  if (typeof valor !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(valor)) return false;
+  const [ano, mes, dia] = valor.split('-').map(Number);
+  const data = new Date(Date.UTC(ano, mes - 1, dia));
+  return data.getUTCFullYear() === ano && data.getUTCMonth() === mes - 1 && data.getUTCDate() === dia;
+};
+
+const normalizarDados = (dados) => {
+  const dadosComPadrao = { ...INITIAL_DATA, ...(dados || {}) };
+  const cartoes = Array.isArray(dadosComPadrao.cartoes) ? dadosComPadrao.cartoes : INITIAL_DATA.cartoes;
+  const movimentos = Array.isArray(dadosComPadrao.movimentosDoceria) ? dadosComPadrao.movimentosDoceria : [];
+  const hoje = dataAtualISO();
+
+  return {
+    ...dadosComPadrao,
+    cartoes: cartoes.map((cartao, indice) => {
+      const padrao = INITIAL_DATA.cartoes[indice] || {};
+      const cartaoSeguro = cartao && typeof cartao === 'object' ? cartao : {};
+      const diaSeguro = (valor, fallback) => (
+        Number.isInteger(Number(valor)) && Number(valor) >= 1 && Number(valor) <= 31
+          ? Number(valor)
+          : fallback
+      );
+      return {
+        ...padrao,
+        ...cartaoSeguro,
+        diaFechamento: diaSeguro(cartaoSeguro.diaFechamento, padrao.diaFechamento || 1),
+        diaVencimento: diaSeguro(cartaoSeguro.diaVencimento, padrao.diaVencimento || 10),
+      };
+    }),
+    movimentosDoceria: movimentos.map((movimento) => {
+      const movimentoSeguro = movimento && typeof movimento === 'object' ? movimento : {};
+      return {
+        ...movimentoSeguro,
+        dataISO: dataIsoValida(movimentoSeguro.dataISO) ? movimentoSeguro.dataISO : hoje,
+      };
+    }),
+    comprasParceladas: Array.isArray(dadosComPadrao.comprasParceladas)
+      ? dadosComPadrao.comprasParceladas
+      : [],
+  };
 };
 
 // Carteira monitorada no Radar B3 (posição inicial real + ativos-alvo da estratégia)
@@ -321,7 +373,7 @@ export default function App() {
         if (snapshot.exists()) {
           const remoto = snapshot.data();
           const estado = {
-            dados: remoto.dados || INITIAL_DATA,
+            dados: normalizarDados(remoto.dados),
             ativos: remoto.ativos || INITIAL_ATIVOS,
           };
           estadoSincronizado.current = JSON.stringify(estado);
@@ -609,6 +661,58 @@ export default function App() {
     setDados((prev) => ({ ...prev, cartoes: prev.cartoes.map((c) => ({ ...c, gasto: 0 })) }));
   };
 
+  const atualizarDiaCartao = (cartaoId, campo, valor) => {
+    const dia = Math.max(1, Math.min(31, Math.trunc(Number(valor) || 1)));
+    setDados((prev) => ({
+      ...prev,
+      cartoes: prev.cartoes.map((cartao) => (
+        cartao.id === cartaoId ? { ...cartao, [campo]: dia } : cartao
+      )),
+    }));
+  };
+
+  const adicionarCompraParcelada = (compra) => {
+    const descricao = String(compra?.descricao || '').trim();
+    const cartaoId = Number(compra.cartaoId);
+    const valorParcela = Number(compra.valorParcela);
+    const parcelaAtual = Number(compra.parcelaAtual);
+    const totalParcelas = Number(compra.totalParcelas);
+    if (
+      !descricao || !dados.cartoes.some((cartao) => cartao.id === cartaoId) ||
+      !Number.isFinite(valorParcela) || valorParcela <= 0 ||
+      !Number.isInteger(parcelaAtual) || parcelaAtual < 1 ||
+      !Number.isInteger(totalParcelas) || totalParcelas < parcelaAtual
+    ) return;
+
+    setDados((prev) => ({
+      ...prev,
+      comprasParceladas: [
+        ...(prev.comprasParceladas || []),
+        { id: Date.now(), descricao, cartaoId, valorParcela, parcelaAtual, totalParcelas },
+      ],
+    }));
+  };
+
+  const avancarParcela = (compraId) => {
+    setDados((prev) => ({
+      ...prev,
+      comprasParceladas: (prev.comprasParceladas || [])
+        .flatMap((compra) => {
+          if (compra.id !== compraId) return [compra];
+          const atual = Number(compra.parcelaAtual) || 1;
+          const total = Number(compra.totalParcelas) || atual;
+          return atual >= total ? [] : [{ ...compra, parcelaAtual: atual + 1 }];
+        }),
+    }));
+  };
+
+  const removerCompraParcelada = (compraId) => {
+    setDados((prev) => ({
+      ...prev,
+      comprasParceladas: (prev.comprasParceladas || []).filter((compra) => compra.id !== compraId),
+    }));
+  };
+
   const fazerAcertoDoceria = (e) => {
     e.preventDefault();
     const v = parseFloat(valorInput.replace(',', '.'));
@@ -620,7 +724,7 @@ export default function App() {
         c.id === Number(cartaoOrigemAcerto) ? { ...c, gasto: Math.max(0, c.gasto - v) } : c
       ),
       movimentosDoceria: [
-        { id: Date.now(), tipo: 'saida', desc: `Acerto Interno → Cartão ${cartaoOrigemAcerto}`, valor: v },
+        { id: Date.now(), tipo: 'saida', desc: `Acerto Interno → Cartão ${cartaoOrigemAcerto}`, valor: v, dataISO: dataAtualISO() },
         ...prev.movimentosDoceria,
       ],
     }));
@@ -636,7 +740,7 @@ export default function App() {
       ...prev,
       doceriaSaldo: tipoDoceria === 'entrada' ? prev.doceriaSaldo + v : Math.max(0, prev.doceriaSaldo - v),
       movimentosDoceria: [
-        { id: Date.now(), tipo: tipoDoceria, desc: descInput || (tipoDoceria === 'entrada' ? 'Venda JM Docinhos' : 'Insumo / Despesa'), valor: v },
+        { id: Date.now(), tipo: tipoDoceria, desc: descInput || (tipoDoceria === 'entrada' ? 'Venda JM Docinhos' : 'Insumo / Despesa'), valor: v, dataISO: dataAtualISO() },
         ...prev.movimentosDoceria,
       ],
     }));
@@ -645,10 +749,30 @@ export default function App() {
     setModalDoceria(false);
   };
 
+  const retirarProLabore = (valor) => {
+    const valorRetirada = Number(valor);
+    if (
+      !Number.isFinite(valorRetirada) || valorRetirada <= 0 ||
+      valorRetirada > dados.doceriaSaldo
+    ) return false;
+
+    setDados((prev) => ({
+      ...prev,
+      doceriaSaldo: Math.max(0, prev.doceriaSaldo - valorRetirada),
+      reservaPicPay: prev.reservaPicPay + valorRetirada,
+      movimentosDoceria: [
+        { id: Date.now(), tipo: 'retirada', desc: 'Retirada / Pró-labore', valor: valorRetirada, dataISO: dataAtualISO() },
+        ...prev.movimentosDoceria,
+      ],
+    }));
+    return true;
+  };
+
   const removerMovimentoDoceria = (item) => {
     setDados((prev) => ({
       ...prev,
       doceriaSaldo: item.tipo === 'entrada' ? Math.max(0, prev.doceriaSaldo - item.valor) : prev.doceriaSaldo + item.valor,
+      reservaPicPay: item.tipo === 'retirada' ? Math.max(0, prev.reservaPicPay - item.valor) : prev.reservaPicPay,
       movimentosDoceria: prev.movimentosDoceria.filter((m) => m.id !== item.id),
     }));
   };
@@ -819,6 +943,10 @@ export default function App() {
               onZerarFaturas={zerarFaturas}
               onAbrirAcerto={() => setModalAcerto(true)}
               onSelecionarCartao={setModalCartao}
+              onAtualizarDiaCartao={atualizarDiaCartao}
+              onAdicionarCompraParcelada={adicionarCompraParcelada}
+              onAvancarParcela={avancarParcela}
+              onRemoverCompraParcelada={removerCompraParcelada}
             />
           )}
 
@@ -827,6 +955,7 @@ export default function App() {
               dados={dados}
               onAbrirLancamento={() => setModalDoceria(true)}
               onRemoverMovimento={removerMovimentoDoceria}
+              onRetirada={retirarProLabore}
             />
           )}
 
