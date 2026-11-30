@@ -224,6 +224,10 @@ export default function InvestirTab({ data = {}, actions = {} }) {
   const [graficoModo, setGraficoModo] = useState('dia');
   const [graficoSaldoModo, setGraficoSaldoModo] = useState('carteira');
   const [simulacaoModo, setSimulacaoModo] = useState('carteira');
+  const [modoTaxaSimulador, setModoTaxaSimulador] = useState('carteira');
+  const [taxaManualInput, setTaxaManualInput] = useState('12');
+  const [usarReajusteAnual, setUsarReajusteAnual] = useState(false);
+  const [reajusteAnualInput, setReajusteAnualInput] = useState('10');
   const [lancamento, setLancamento] = useState({ tipo: 'aporte', origem: 'FIIs', valor: '', observacao: '' });
   const mostrarValor = (valor) => ocultarSaldos ? 'R$ •••••' : formatBRLOriginal(valor);
   const formatBRL = mostrarValor;
@@ -355,14 +359,124 @@ export default function InvestirTab({ data = {}, actions = {} }) {
   const limiteAporteSimulador = Math.max(6000, Number(aporteSimulador) || 0);
   const formatarPercentual = formatarPercentualBR;
   const aporteDiaNumerico = parseInputBRL(aporteDiaInput);
-  const simulacaoExibida = useMemo(() => {
-    if (simulacaoModo === 'carteira') return simulacaoCarteira;
-    const base = calcularSimulacao({ patrimonioInicial: 0, aporteMensal: aporteSimulador, prazoAnos: prazoSimulador, taxaReal: 6.8 });
-    return {
-      ...base,
-      meta: calcularMetaReversa({ patrimonioInicial: 0, aporteMensal: aporteSimulador, prazoAnos: prazoSimulador, taxaReal: 6.8, tipoMeta, valorMeta }),
+  const taxaCarteiraAnual = useMemo(() => {
+    const selic = Math.max(0, Number(selicAtual) || 0);
+    const sPic121 = Number(dados.contas?.picpayMarcio121?.saldo) || 0;
+    const sPic110 = Number(dados.contas?.picpayJoelia110?.saldo) || 0;
+    const sNub = (Number(dados.contas?.nubankMarcio?.saldo) || 0) + (Number(dados.contas?.nubankJoelia?.saldo) || 0);
+    const sMp = Number(dados.contas?.mercadoPago?.saldo) || 0;
+    const regra121 = dados.contas?.picpayMarcio121?.regra121CumpridaMes === true || dados.regra121CumpridaMes === true;
+    const extrasP = (Array.isArray(dados.cofrinhosExtras) ? dados.cofrinhosExtras : [])
+      .filter((i) => i?.categoria !== 'doceria' && i?.ativo !== false);
+
+    const ativosLista = Array.isArray(data.ativosAnalisados) ? data.ativosAnalisados : [];
+    const mediaDY = (tipo, fallback) => {
+      const comCotas = ativosLista.filter((a) => a.tipo === tipo && (Number(a.cotas) || 0) > 0);
+      const base = comCotas.length ? comCotas : ativosLista.filter((a) => a.tipo === tipo);
+      if (!base.length) return fallback;
+      const soma = base.reduce((acc, a) => acc + (Number(a.dyAnual) || 0), 0);
+      return soma > 0 ? soma / base.length : fallback;
     };
-  }, [simulacaoCarteira, simulacaoModo, aporteSimulador, prazoSimulador, tipoMeta, valorMeta]);
+
+    const dyFiis = mediaDY('fiis', 11.5);
+    const retAcoes = Math.max(10, mediaDY('acoes', 8) + 4);
+    const sTesouro = Number(dados.tesouroSaldo) || 0;
+    const sFiis = Number(fiisValorMercado) || 0;
+    const sAcoes = Number(acoesValorMercado) || 0;
+    const sExt = Number(exteriorSaldo) || 0;
+    const sCripto = Number(criptoSaldo) || 0;
+
+    const parcelas = [
+      { v: sPic121, t: selic * (regra121 ? 1.21 : 1.02) },
+      { v: sPic110, t: selic * 1.10 },
+      { v: sNub, t: selic * 1.00 },
+      { v: Math.min(sMp, 20000), t: selic * 1.05 },
+      { v: Math.max(0, sMp - 20000), t: selic * 1.00 },
+      ...extrasP.map((i) => ({ v: Number(i.saldo) || 0, t: selic * ((Number(i.percentualCDI) || 100) / 100) })),
+      { v: sTesouro, t: Math.max(selic, (Number(ipca12m) || 4.8) + 6.5) },
+      { v: sFiis, t: dyFiis },
+      { v: sAcoes, t: retAcoes },
+      { v: sExt, t: 10.5 },
+      { v: sCripto, t: 12.0 },
+    ];
+    const total = parcelas.reduce((s, p) => s + p.v, 0);
+    if (total <= 0) return Math.max(6.8, selic || 12);
+    const ponderada = parcelas.reduce((s, p) => s + p.v * p.t, 0) / total;
+    return Number(Math.max(1, Math.min(40, ponderada)).toFixed(2));
+  }, [dados, selicAtual, ipca12m, fiisValorMercado, acoesValorMercado, exteriorSaldo, criptoSaldo, data.ativosAnalisados]);
+
+  const taxaAnualSimulador = useMemo(() => {
+    if (modoTaxaSimulador === 'real') return 6.8;
+    if (modoTaxaSimulador === 'manual') {
+      const n = Number(String(taxaManualInput).replace(',', '.'));
+      return Number.isFinite(n) && n >= 0 ? Math.min(50, n) : 12;
+    }
+    return taxaCarteiraAnual;
+  }, [modoTaxaSimulador, taxaManualInput, taxaCarteiraAnual]);
+
+  const percentualReajusteAnual = useMemo(() => {
+    if (!usarReajusteAnual) return 0;
+    const n = Number(String(reajusteAnualInput).replace(',', '.'));
+    return Number.isFinite(n) && n >= 0 ? Math.min(100, n) : 0;
+  }, [usarReajusteAnual, reajusteAnualInput]);
+
+  const simulacaoExibida = useMemo(() => {
+    const patrimonioInicial = simulacaoModo === 'carteira' ? patrimonioPessoal : 0;
+    const prazoAnos = Math.max(1, Math.min(30, Math.round(Number(prazoSimulador) || 1)));
+    const meses = prazoAnos * 12;
+    const taxaMensal = Math.pow(1 + taxaAnualSimulador / 100, 1 / 12) - 1;
+    const fatorReajuste = 1 + percentualReajusteAnual / 100;
+
+    let saldo = patrimonioInicial;
+    let totalAportado = patrimonioInicial;
+    let aporteCorrente = Math.max(0, Number(aporteSimulador) || 0);
+    const serieAnual = [{ ano: 'Inicial', patrimonio: arredondarBRL(saldo), totalAportado: arredondarBRL(totalAportado), jurosAcumulados: 0 }];
+    const serieMensal = [];
+
+    for (let m = 1; m <= meses; m += 1) {
+      if (m > 1 && (m - 1) % 12 === 0 && fatorReajuste > 1) {
+        aporteCorrente = arredondarBRL(aporteCorrente * fatorReajuste);
+      }
+      const rendimentoMes = arredondarBRL(saldo * taxaMensal);
+      saldo = arredondarBRL(saldo + rendimentoMes + aporteCorrente);
+      totalAportado = arredondarBRL(totalAportado + aporteCorrente);
+      if (m <= 12) {
+        serieMensal.push({ mes: m, aporte: aporteCorrente, rendimento: rendimentoMes, saldo });
+      }
+      if (prazoAnos === 1) {
+        serieAnual.push({ ano: `M${m}`, patrimonio: saldo, totalAportado, jurosAcumulados: arredondarBRL(Math.max(0, saldo - totalAportado)) });
+      } else if (m % 12 === 0) {
+        const ano = m / 12;
+        serieAnual.push({ ano: `Ano ${ano}`, patrimonio: saldo, totalAportado, jurosAcumulados: arredondarBRL(Math.max(0, saldo - totalAportado)) });
+      }
+    }
+
+    const jurosAcumulados = arredondarBRL(Math.max(0, saldo - totalAportado));
+    const rendaVitaliciaMensal = arredondarBRL(saldo * taxaMensal);
+    const rendaMaisMensal = arredondarBRL((saldo / 240) + (saldo * taxaMensal * 0.45));
+    const meta = calcularMetaReversa({
+      patrimonioInicial,
+      aporteMensal: Math.max(0, Number(aporteSimulador) || 0),
+      prazoAnos,
+      taxaReal: taxaAnualSimulador,
+      tipoMeta,
+      valorMeta,
+    });
+
+    return {
+      patrimonioFinal: saldo,
+      jurosAcumulados,
+      aporteMensal: Math.max(0, Number(aporteSimulador) || 0),
+      aporteFinalMensal: aporteCorrente,
+      prazoAnos,
+      totalAportado,
+      rendaVitaliciaMensal,
+      rendaMaisMensal,
+      serieAnual,
+      serieMensal,
+      meta,
+    };
+  }, [simulacaoModo, patrimonioPessoal, aporteSimulador, prazoSimulador, taxaAnualSimulador, percentualReajusteAnual, tipoMeta, valorMeta]);
   const simulacao = simulacaoExibida;
   const aporteDiaValido = aporteDiaInput.trim() !== '' &&
     Number.isFinite(aporteDiaNumerico) && aporteDiaNumerico >= 0;
@@ -1092,7 +1206,7 @@ export default function InvestirTab({ data = {}, actions = {} }) {
                 <div className="flex items-center justify-between gap-2">
                   <span className="text-xs font-bold text-white">{classe.rotulo}</span>
                   <span className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${classe.metaQtd === 0 ? 'bg-slate-800 text-slate-400' : classe.faltamNoNivel === 0 ? 'bg-emerald-500/15 text-emerald-300' : 'bg-amber-500/15 text-amber-300'}`}>
-                    {classe.metaQtd === 0 ? 'Próximo nível' : `${classe.jaPossuiCount}/${classe.metaQtd} na carteira`}
+                    {classe.metaQtd === 0 ? 'Próximo nível' : `Carteira ${classe.jaPossuiCount}/${classe.metaQtd}${classe.recomendados.length ? ` • Comprar ${classe.recomendados.length}` : ''}`}
                   </span>
                 </div>
                 {classe.recomendados.length > 0 ? (
@@ -1286,9 +1400,42 @@ export default function InvestirTab({ data = {}, actions = {} }) {
           <Sliders className="w-5 h-5 text-emerald-400" />
           <h3 className="text-base font-bold text-white">Simulador de Renda Futura (Poder de Compra Real)</h3>
         </div>
-        <div className="mb-4 flex flex-wrap gap-2">
-          <button type="button" onClick={() => setSimulacaoModo('carteira')} className={`cursor-pointer rounded-lg px-3 py-2 text-xs font-semibold ${simulacaoModo === 'carteira' ? 'bg-emerald-500 text-slate-950' : 'border border-slate-700 text-slate-300'}`}>Com carteira atual</button>
-          <button type="button" onClick={() => setSimulacaoModo('novos')} className={`cursor-pointer rounded-lg px-3 py-2 text-xs font-semibold ${simulacaoModo === 'novos' ? 'bg-emerald-500 text-slate-950' : 'border border-slate-700 text-slate-300'}`}>Apenas novos aportes (do zero)</button>
+        <div className="mb-4 space-y-3">
+          <div className="flex flex-wrap gap-2">
+            <button type="button" onClick={() => setSimulacaoModo('carteira')} className={`cursor-pointer rounded-lg px-3 py-2 text-xs font-semibold ${simulacaoModo === 'carteira' ? 'bg-emerald-500 text-slate-950' : 'border border-slate-700 text-slate-300'}`}>Com carteira atual</button>
+            <button type="button" onClick={() => setSimulacaoModo('novos')} className={`cursor-pointer rounded-lg px-3 py-2 text-xs font-semibold ${simulacaoModo === 'novos' ? 'bg-emerald-500 text-slate-950' : 'border border-slate-700 text-slate-300'}`}>Apenas novos aportes (do zero)</button>
+          </div>
+          <div className="grid grid-cols-1 gap-3 rounded-xl border border-slate-800 bg-slate-950/60 p-3.5 md:grid-cols-2">
+            <div className="space-y-2">
+              <p className="text-[10px] font-bold uppercase tracking-wide text-slate-400">Taxa de Juros Anual da Simulação</p>
+              <div className="flex flex-wrap items-center gap-1.5">
+                <button type="button" onClick={() => setModoTaxaSimulador('carteira')} className={`cursor-pointer rounded-lg px-2.5 py-1.5 text-[11px] font-semibold ${modoTaxaSimulador === 'carteira' ? 'bg-emerald-500 text-slate-950' : 'border border-slate-700 text-slate-300'}`}>Minha Carteira ({formatarPercentual(taxaCarteiraAnual)} a.a.)</button>
+                <button type="button" onClick={() => setModoTaxaSimulador('real')} className={`cursor-pointer rounded-lg px-2.5 py-1.5 text-[11px] font-semibold ${modoTaxaSimulador === 'real' ? 'bg-sky-400 text-slate-950' : 'border border-slate-700 text-slate-300'}`}>Real 6,8% a.a.</button>
+                <button type="button" onClick={() => setModoTaxaSimulador('manual')} className={`cursor-pointer rounded-lg px-2.5 py-1.5 text-[11px] font-semibold ${modoTaxaSimulador === 'manual' ? 'bg-amber-400 text-slate-950' : 'border border-slate-700 text-slate-300'}`}>Personalizada</button>
+                {modoTaxaSimulador === 'manual' && (
+                  <input type="number" min="0" max="50" step="0.1" value={taxaManualInput} onChange={(e) => setTaxaManualInput(e.target.value)} aria-label="Taxa anual personalizada" className="w-20 rounded-lg border border-amber-500/40 bg-slate-900 px-2 py-1 text-right text-xs text-white" />
+                )}
+              </div>
+              <p className="text-[10px] text-slate-500">Taxa ativa: <strong className="text-emerald-300">{formatarPercentual(taxaAnualSimulador)} a.a.</strong> (ponderada pelos seus ativos reais hoje; oscila conforme a carteira muda).</p>
+            </div>
+            <div className="space-y-2">
+              <p className="text-[10px] font-bold uppercase tracking-wide text-slate-400">Plano de Carreira (Reajuste Anual do Aporte)</p>
+              <div className="flex flex-wrap items-center gap-2">
+                <button type="button" onClick={() => setUsarReajusteAnual(false)} className={`cursor-pointer rounded-lg px-2.5 py-1.5 text-[11px] font-semibold ${!usarReajusteAnual ? 'bg-slate-200 text-slate-950' : 'border border-slate-700 text-slate-300'}`}>Sem reajuste (fixo)</button>
+                <button type="button" onClick={() => setUsarReajusteAnual(true)} className={`cursor-pointer rounded-lg px-2.5 py-1.5 text-[11px] font-semibold ${usarReajusteAnual ? 'bg-emerald-500 text-slate-950' : 'border border-slate-700 text-slate-300'}`}>Com reajuste anual</button>
+                {usarReajusteAnual && (
+                  <label className="flex items-center gap-1 text-xs text-slate-300">
+                    +<input type="number" min="0" max="100" step="0.5" value={reajusteAnualInput} onChange={(e) => setReajusteAnualInput(e.target.value)} aria-label="Percentual de reajuste anual do aporte" className="w-16 rounded-lg border border-emerald-500/40 bg-slate-900 px-2 py-1 text-right text-xs text-white" />%/ano
+                  </label>
+                )}
+              </div>
+              <p className="text-[10px] text-slate-500">
+                {usarReajusteAnual
+                  ? `Aporte sobe ${formatarPercentual(percentualReajusteAnual)} a cada 12 meses (chega a ${formatBRL(simulacao.aporteFinalMensal)}/mês no último ano).`
+                  : 'Aporte mensal constante durante todo o prazo selecionado.'}
+              </p>
+            </div>
+          </div>
         </div>
         <div className="mb-5 grid grid-cols-1 gap-3 sm:grid-cols-3">
           <div className="rounded-xl border border-emerald-500/25 bg-emerald-500/10 p-3.5">
