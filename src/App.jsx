@@ -1,4 +1,4 @@
-import { useState, useEffect, useMemo, useRef } from 'react';
+import { Component, lazy, Suspense, useState, useEffect, useMemo, useRef } from 'react';
 import {
   Home, CreditCard, Store, TrendingUp, Sparkles, Plus, Download, X, CheckCircle2,
   Cloud, LogOut, LoaderCircle, Eye, EyeOff
@@ -18,11 +18,22 @@ import {
   formatBRL,
   obterMetasAlocacaoNivel,
 } from './utils/simulacao';
+import { calcularOrdemEquilibrada } from './utils/bancos';
 import InicioTab from './components/InicioTab';
-import CartoesTab from './components/CartoesTab';
-import DoceriaTab from './components/DoceriaTab';
-import InvestirTab, { calcularOrdemEquilibrada } from './components/InvestirTab';
-import RadarB3Tab from './components/RadarB3Tab';
+const CartoesTab = lazy(() => import('./components/CartoesTab'));
+const DoceriaTab = lazy(() => import('./components/DoceriaTab'));
+const InvestirTab = lazy(() => import('./components/InvestirTab'));
+const RadarB3Tab = lazy(() => import('./components/RadarB3Tab'));
+
+class TabErrorBoundary extends Component {
+  state = { error: null };
+  static getDerivedStateFromError(error) { return { error }; }
+  componentDidCatch(error) { console.error('Falha ao carregar aba.', error); }
+  render() {
+    if (!this.state.error) return this.props.children;
+    return <div className="rounded-2xl border border-rose-500/30 bg-slate-900 p-8 text-center"><p className="text-sm font-bold text-rose-300">Não foi possível carregar esta aba.</p><p className="mt-2 text-xs text-slate-400">{this.state.error?.message || 'Erro inesperado.'}</p><button type="button" onClick={() => this.setState({ error: null })} className="mt-5 rounded-lg bg-emerald-500 px-4 py-2 text-xs font-bold text-slate-950">Recarregar aba</button></div>;
+  }
+}
 
 const COUPLE_DOC_ID = 'marcio_joelia_v2';
 const ALLOWED_EMAILS = ['marciogil80408@gmail.com', 'joeliasoares16@gmail.com'];
@@ -111,6 +122,7 @@ const INITIAL_DATA = {
   movimentosCartoes: [],
   comprasCartao: [],
   comprasParceladas: [],
+  cofrinhosExtras: [],
 };
 
 const dataAtualISO = () => {
@@ -205,6 +217,20 @@ const normalizarDados = (dados) => {
     mercadoPago: { ...contaSalva('mercadoPago'), saldo: saldoMercadoPago },
   };
   const cartoes = Array.isArray(dadosComPadrao.cartoes) ? dadosComPadrao.cartoes : INITIAL_DATA.cartoes;
+  const cofrinhosExtras = (Array.isArray(dadosComPadrao.cofrinhosExtras) ? dadosComPadrao.cofrinhosExtras : [])
+    .filter((item) => item && typeof item === 'object' && !Array.isArray(item))
+    .map((item, indice) => ({
+      ...item,
+      id: String(item.id || `cofrinho-${indice}`),
+      banco: String(item.banco || 'Outros'),
+      apelido: String(item.apelido || 'Cofrinho extra'),
+      titular: String(item.titular || 'Márcio'),
+      categoria: item.categoria === 'doceria' ? 'doceria' : 'pessoal',
+      percentualCDI: Math.max(0, Number(item.percentualCDI) || 100),
+      tetoAporte: item.tetoAporte === '' || item.tetoAporte == null ? null : Math.max(0, Number(item.tetoAporte) || 0),
+      saldo: Math.max(0, Number(item.saldo) || 0),
+      ativo: item.ativo !== false,
+    }));
   const movimentos = Array.isArray(dadosComPadrao.movimentosDoceria) ? dadosComPadrao.movimentosDoceria : [];
   const hoje = dataAtualISO();
   const comprasCartaoSalvas = Array.isArray(dadosComPadrao.comprasCartao)
@@ -456,6 +482,7 @@ const normalizarDados = (dados) => {
       ? dadosComPadrao.nubankDestino
       : INITIAL_DATA.nubankDestino,
     mercadoPagoSaldo: saldoMercadoPago,
+    cofrinhosExtras,
   };
 };
 
@@ -664,6 +691,11 @@ export default function App() {
     link.remove();
     window.setTimeout(() => window.URL.revokeObjectURL(url), 1000);
   };
+  const copiarResumoWhatsApp = async () => {
+    if (ocultarSaldos) { setErroBackup('Abra o olho dos saldos antes de copiar o resumo.'); return; }
+    const texto = `Resumo Finanças MJ — ${dataAtualISO()}\nPatrimônio pessoal: ${formatBRL(patrimonioPessoal)}\nCaixa JM Docinhos: ${formatBRL(Number(dados.doceriaSaldo) || 0)}`;
+    try { await navigator.clipboard.writeText(texto); setErroBackup('Resumo copiado para o WhatsApp.'); } catch { setErroBackup('Não foi possível copiar o resumo.'); }
+  };
 
   const restaurarBackupJSON = async (event) => {
     const arquivo = event.target.files?.[0];
@@ -833,10 +865,13 @@ export default function App() {
         picpayDiaADiaDoceria: taxa(prev.picpayDiaADiaDoceria, 100),
         mercadoPagoDoceria: rendimentoFaixa(prev.mercadoPagoDoceria, 20000, 105, 100),
       };
-      const contasAtualizadas = Object.fromEntries(Object.entries(contas).map(([id, conta]) => ({
-        [id]: conta && typeof conta === 'object' && 'saldo' in conta ? { ...conta, saldo: arredondarBRL((Number(conta.saldo) || 0) + (ganhos[id] || 0)) } : conta,
-      })));
-      const ganhoPessoalTotal = arredondarBRL(ganhos.picpayMarcio121 + ganhos.picpayJoelia110 + ganhos.nubankMarcio + ganhos.nubankJoelia + ganhos.mercadoPago);
+      const extras = Array.isArray(prev.cofrinhosExtras) ? prev.cofrinhosExtras : [];
+      const ganhosExtras = Object.fromEntries(extras.map((item) => [item.id, taxa(item.saldo, item.percentualCDI)]));
+      const contasAtualizadas = Object.fromEntries(Object.entries(contas).map(([id, conta]) => [
+        id,
+        conta && typeof conta === 'object' && 'saldo' in conta ? { ...conta, saldo: arredondarBRL((Number(conta.saldo) || 0) + (ganhos[id] || 0)) } : conta,
+      ]));
+      const ganhoPessoalTotal = arredondarBRL(ganhos.picpayMarcio121 + ganhos.picpayJoelia110 + ganhos.nubankMarcio + ganhos.nubankJoelia + ganhos.mercadoPago + extras.filter((item) => item.categoria === 'pessoal' && item.ativo !== false).reduce((total, item) => total + (ganhosExtras[item.id] || 0), 0));
       const id = `cdi-${hoje}`;
       const jaLancado = (prev.extratoRendas || []).some((item) => item.id === id);
       return {
@@ -848,6 +883,7 @@ export default function App() {
         picpayDiaADiaDoceria: arredondarBRL((Number(prev.picpayDiaADiaDoceria) || 0) + ganhos.picpayDiaADiaDoceria),
         mercadoPagoDoceria: arredondarBRL((Number(prev.mercadoPagoDoceria) || 0) + ganhos.mercadoPagoDoceria),
         contas: contasAtualizadas,
+        cofrinhosExtras: extras.map((item) => ({ ...item, saldo: arredondarBRL((Number(item.saldo) || 0) + (ganhosExtras[item.id] || 0)) })),
         ultimaAtualizacaoCDI: hoje,
         extratoRendas: ganhoPessoalTotal > 0.01 && !jaLancado
           ? [{ id, data: hoje, tipo: 'rendimento', origem: 'Cofrinhos CDI (Automático)', categoria: 'Cofrinhos pessoais', valor: ganhoPessoalTotal, observacao: `${diasUteis} dia(s) útil(eis) • Selic ${selicAtual}%` }, ...(prev.extratoRendas || [])]
@@ -1110,7 +1146,8 @@ export default function App() {
   const saldoNubankJoelia = Number(dados.contas?.nubankJoelia?.saldo) || 0;
   const criptoSaldo = arredondarBRL(criptoValorMercado || Number(dados.criptoSaldo) || 0);
   const saldoBancoInter = arredondarBRL((Number(dados.tesouroSaldo) || 0) + fiisValorMercado + acoesValorMercado + exteriorValorMercado + criptoSaldo);
-  const patrimonioPessoal = arredondarBRL((Number(dados.reservaPicPay) || 0) + saldoNubankMarcio + saldoNubankJoelia + (Number(dados.contas?.picpayJoelia110?.saldo) || 0) + (Number(dados.contas?.mercadoPago?.saldo) || 0) + (Number(dados.tesouroSaldo) || 0) + fiisValorMercado + acoesValorMercado + exteriorSaldoTotal + criptoSaldo);
+  const extrasPessoais = (Array.isArray(dados.cofrinhosExtras) ? dados.cofrinhosExtras : []).filter((item) => item.categoria === 'pessoal' && item.ativo !== false);
+  const patrimonioPessoal = arredondarBRL((Number(dados.reservaPicPay) || 0) + saldoNubankMarcio + saldoNubankJoelia + (Number(dados.contas?.picpayJoelia110?.saldo) || 0) + (Number(dados.contas?.mercadoPago?.saldo) || 0) + extrasPessoais.reduce((total, item) => total + (Number(item.saldo) || 0), 0) + (Number(dados.tesouroSaldo) || 0) + fiisValorMercado + acoesValorMercado + exteriorSaldoTotal + criptoSaldo);
   const saldoExterior = exteriorSaldoTotal;
   const exteriorSaldo = saldoExterior;
   const nivelRiqueza = calcularNivelRiquezaBase(patrimonioPessoal);
@@ -1667,7 +1704,7 @@ export default function App() {
         : compra.dataISO?.startsWith(`${mesAtual}-`))
     ));
     const valorReembolso = arredondarBRL(elegiveis.reduce((total, compra) => total + Number(compra.valorParcela || 0), 0));
-    if (!['picpayDiaADiaDoceria', 'mercadoPagoDoceria', 'combinado'].includes(contaOperacional)) return false;
+    if (!['picpayDiaADiaDoceria', 'mercadoPagoDoceria', 'combinado', 'combinar'].includes(contaOperacional)) return false;
     const saldoPicPay = Number(dados.picpayDiaADiaDoceria) || 0;
     const saldoMercadoPago = Number(dados.mercadoPagoDoceria) || 0;
     const disponivel = contaOperacional === 'picpayDiaADiaDoceria' ? saldoPicPay : contaOperacional === 'mercadoPagoDoceria' ? saldoMercadoPago : saldoPicPay + saldoMercadoPago;
@@ -1794,6 +1831,19 @@ export default function App() {
     });
     return true;
   };
+
+  const onSalvarCofrinhoExtra = (cofrinho) => {
+    if (!cofrinho?.banco || !cofrinho?.apelido) return false;
+    setDados((prev) => {
+      const lista = Array.isArray(prev.cofrinhosExtras) ? prev.cofrinhosExtras : [];
+      const item = normalizarDados({ cofrinhosExtras: [cofrinho] }).cofrinhosExtras[0];
+      return { ...prev, cofrinhosExtras: cofrinho.id ? lista.map((atual) => atual.id === cofrinho.id ? { ...atual, ...item, id: cofrinho.id } : atual) : [...lista, { ...item, id: `cofrinho-${Date.now()}` }] };
+    });
+    return true;
+  };
+  const onRemoverCofrinhoExtra = (id) => { setDados((prev) => ({ ...prev, cofrinhosExtras: (prev.cofrinhosExtras || []).filter((item) => item.id !== id) })); return true; };
+  const onAtualizarSaldoCofrinhoExtra = (id, saldo) => { if (!Number.isFinite(Number(saldo)) || Number(saldo) < 0) return false; setDados((prev) => ({ ...prev, cofrinhosExtras: (prev.cofrinhosExtras || []).map((item) => item.id === id ? { ...item, saldo: arredondarBRL(saldo) } : item) })); return true; };
+  const onConciliarCofrinhoExtra = onAtualizarSaldoCofrinhoExtra;
 
   const atualizarRegraPicPay121 = (cumprida) => {
     setDados((prev) => ({
@@ -2135,7 +2185,7 @@ export default function App() {
         </header>
 
         {/* Conteúdo das Abas */}
-        <main className="flex-1 p-5 lg:p-8 pb-32 lg:pb-10 max-w-7xl w-full mx-auto space-y-6">
+        <TabErrorBoundary><Suspense fallback={<div className="py-16 text-center text-xs text-slate-400">Carregando módulo…</div>}><main className="flex-1 p-5 lg:p-8 pb-32 lg:pb-10 max-w-7xl w-full mx-auto space-y-6">
           {aba === 'inicio' && (
             <InicioTab
               key={uidDadosCarregados || 'anon'}
@@ -2153,6 +2203,10 @@ export default function App() {
               onSalvarAportePadrao={salvarAportePadrao}
               onAdicionarExtratoRenda={adicionarExtratoRenda}
               onConciliarSaldoConta={conciliarSaldoConta}
+              onSalvarCofrinhoExtra={onSalvarCofrinhoExtra}
+              onRemoverCofrinhoExtra={onRemoverCofrinhoExtra}
+              onAtualizarSaldoCofrinhoExtra={onAtualizarSaldoCofrinhoExtra}
+              onConciliarCofrinhoExtra={onConciliarCofrinhoExtra}
               ocultarSaldos={ocultarSaldos}
             />
           )}
@@ -2279,7 +2333,7 @@ export default function App() {
               }}
             />
           )}
-        </main>
+        </main></Suspense></TabErrorBoundary>
 
         {/* Menu Inferior Fixo (Celular) */}
         <nav className="lg:hidden fixed bottom-0 left-0 right-0 bg-[#0B1221]/95 backdrop-blur border-t border-slate-800 px-2 py-2 flex justify-around z-30">
@@ -2483,6 +2537,7 @@ export default function App() {
             >
               Exportar Backup (.json)
             </button>
+            <button type="button" onClick={copiarResumoWhatsApp} className="w-full rounded-xl border border-emerald-500/40 px-4 py-3 text-sm font-semibold text-emerald-300 transition hover:bg-emerald-500/10">Copiar Resumo do Mês (WhatsApp)</button>
             <button
               type="button"
               onClick={() => backupInputRef.current?.click()}

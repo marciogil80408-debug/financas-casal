@@ -4,6 +4,7 @@ import {
   Trash2, Wifi, X,
 } from 'lucide-react';
 import { formatBRL } from '../utils/simulacao';
+import { ESTILOS_BANCO } from '../utils/bancos';
 
 const mesLocalAtual = () => {
   const hoje = new Date();
@@ -135,7 +136,7 @@ export default function CartoesTab({
   const [formCompra, setFormCompra] = useState(COMPRA_VAZIA);
   const [erroFormulario, setErroFormulario] = useState('');
   const [mensagemAcerto, setMensagemAcerto] = useState('');
-  const [origemAcerto, setOrigemAcerto] = useState('combinar');
+  const [origemAcerto, setOrigemAcerto] = useState('combinado');
   const [cartaoSelecionadoId, setCartaoSelecionadoId] = useState(null);
   const valorMonetario = (valor) => (ocultarSaldos ? 'R$ •••••' : formatBRL(valor));
   useEffect(() => {
@@ -328,7 +329,7 @@ export default function CartoesTab({
   const renderCartao = (cartao, indice) => {
     const resumo = resumoCartao(cartao);
     const selecionado = cartaoSelecionadoId === cartao.id;
-    const estilo = ESTILOS_CARTAO[cartao.modelo] || ESTILOS_CARTAO.PicPay;
+    const estilo = ESTILOS_BANCO[cartao.modelo] || ESTILOS_BANCO.Outros;
     const critico = resumo.percentualUso >= 90;
     const atencao = resumo.percentualUso >= 70 && !critico;
     const corBarra = critico ? 'bg-rose-500' : atencao ? 'bg-amber-400' : 'bg-emerald-500';
@@ -531,6 +532,14 @@ export default function CartoesTab({
                 </div>
                 <div className="flex shrink-0 items-center gap-2">
                   <span className="text-[10px] font-semibold text-white">{valorMonetario(compra.valorParcela)}</span>
+                  <button
+                    type="button"
+                    onClick={() => editarCompra(compra, cartao)}
+                    aria-label={`Editar ${compra.descricao}`}
+                    className="cursor-pointer text-slate-500 transition hover:text-emerald-300"
+                  >
+                    <Pencil className="h-3.5 w-3.5" />
+                  </button>
                   <button
                     type="button"
                     onClick={() => onRemoverCompra(compra.id)}

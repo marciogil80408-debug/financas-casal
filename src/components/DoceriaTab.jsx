@@ -3,6 +3,7 @@ import { ArrowRightLeft, Plus, Trash2, Wallet } from 'lucide-react';
 import { collection, onSnapshot } from 'firebase/firestore';
 import { dbFabrica } from '../firebaseFabrica';
 import { arredondarBRL, formatBRL, formatarPercentualBR } from '../utils/simulacao';
+import { ESTILOS_BANCO } from '../utils/bancos';
 
 const mesAtualISO = () => {
   const hoje = new Date();
@@ -322,12 +323,19 @@ export default function DoceriaTab({
           <p className="rounded-xl border border-slate-800 bg-slate-950/50 p-5 text-sm text-slate-400">Nenhuma compra da Doceria pendente nos cartões</p>
         ) : (
           <div className="space-y-3">
-            {dividasDoceria.map(({ cartao, compras, total }) => (
-              <details key={cartao.id} className="rounded-xl border border-slate-800 bg-slate-950/60 p-4">
+            {dividasDoceria.map(({ cartao, compras, total }) => {
+              const estilo = ESTILOS_BANCO[cartao.modelo] || ESTILOS_BANCO.Outros;
+              const tituloCartao = `${cartao.titular || 'Titular'} • ${cartao.modelo || 'Banco'}`;
+              const apelidoExtra = nomeCartao(cartao);
+              return (
+              <details key={cartao.id} className={`rounded-xl border ${estilo.borda} bg-slate-950/70 p-4`}>
                 <summary className="flex cursor-pointer list-none flex-wrap items-center justify-between gap-3">
                   <div>
-                    <p className="text-sm font-bold text-white">{nomeCartao(cartao)}</p>
-                    <p className="mt-1 text-[11px] text-slate-400">{cartao.titular || 'Titular não informado'} • {cartao.diaVencimento ? `Venc. dia ${cartao.diaVencimento}` : 'Venc. não informado'}</p>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <p className="text-sm font-bold text-white">{tituloCartao}</p>
+                      <span className={`rounded-full px-2 py-0.5 text-[10px] font-bold uppercase ${estilo.badge}`}>{estilo.banco}</span>
+                    </div>
+                    <p className="mt-1 text-[11px] text-slate-400">{apelidoExtra && apelidoExtra !== tituloCartao ? `${apelidoExtra} • ` : ''}{cartao.diaVencimento ? `Venc. dia ${cartao.diaVencimento}` : 'Venc. não informado'}</p>
                   </div>
                   <span className="text-sm font-bold text-amber-300">{mostrarSaldo(total)}</span>
                 </summary>
@@ -338,17 +346,18 @@ export default function DoceriaTab({
                       <span className="font-semibold text-white">{mostrarSaldo(compra.valorParcela)}</span>
                     </div>
                   ))}
-                   <select defaultValue="combinar" onChange={(event) => pagarDividaDoceria({ cartao, total }, event.target.value)} className="mt-2 rounded-lg border border-slate-700 bg-slate-950 px-2 py-2 text-xs text-slate-200">
-                     <option value="combinar">Combinar os 2</option>
+                   <select defaultValue="combinado" onChange={(event) => pagarDividaDoceria({ cartao, total }, event.target.value)} className="mt-2 rounded-lg border border-slate-700 bg-slate-950 px-2 py-2 text-xs text-slate-200">
+                     <option value="combinado">Combinar os 2</option>
                      <option value="picpayDiaADiaDoceria">PicPay Dia a Dia</option>
                      <option value="mercadoPagoDoceria">Mercado Pago Joélia</option>
                    </select>
-                   <button type="button" onClick={() => pagarDividaDoceria({ cartao, total }, 'combinar')} className="mt-2 flex items-center gap-1 rounded-lg bg-amber-400 px-3 py-2 text-xs font-bold text-slate-950">
+                   <button type="button" onClick={() => pagarDividaDoceria({ cartao, total }, 'combinado')} className="mt-2 flex items-center gap-1 rounded-lg bg-amber-400 px-3 py-2 text-xs font-bold text-slate-950">
                     <ArrowRightLeft className="h-3.5 w-3.5" /> Pagar / Quitar da Doceria
                   </button>
                 </div>
               </details>
-            ))}
+              );
+            })}
           </div>
         )}
       </section>
