@@ -3,7 +3,6 @@ import { ArrowRightLeft, Plus, Trash2, Wallet } from 'lucide-react';
 import { collection, onSnapshot } from 'firebase/firestore';
 import { dbFabrica } from '../firebaseFabrica';
 import { arredondarBRL, formatBRL, formatarPercentualBR } from '../utils/simulacao';
-import { ESTILOS_BANCO } from '../utils/bancos';
 
 const mesAtualISO = () => {
   const hoje = new Date();
@@ -153,6 +152,15 @@ export default function DoceriaTab({
       return '';
     }
     return '';
+  };
+  const seloVencimento = (valor) => {
+    const iso = dataFabricaISO(valor);
+    if (!iso) return null;
+    const hoje = new Date();
+    hoje.setHours(0, 0, 0, 0);
+    const vencimento = new Date(`${iso}T00:00:00`);
+    const dias = Math.ceil((vencimento.getTime() - hoje.getTime()) / 86400000);
+    return dias < 0 ? 'Vencida' : dias <= 7 ? 'Vence em até 7 dias' : null;
   };
   const formaCartao = (valor) => String(valor || '').trim().toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '') === 'cartao';
   const contasPagarFabrica = fabrica.contasPagar
@@ -362,6 +370,8 @@ export default function DoceriaTab({
           <div className="grid gap-2 md:grid-cols-2">
             {contasPagarFabrica.map((conta) => (
               <div key={conta.id} className="rounded-xl border border-slate-800 bg-slate-950/60 p-3">
+                {seloVencimento(conta.dataVencimento) === 'Vencida' && <span className="mb-2 inline-block rounded-full bg-rose-500/15 px-2 py-0.5 text-[10px] font-bold text-rose-300">Vencida</span>}
+                {seloVencimento(conta.dataVencimento) === 'Vence em até 7 dias' && <span className="mb-2 inline-block rounded-full bg-amber-500/15 px-2 py-0.5 text-[10px] font-bold text-amber-300">Vence em até 7 dias</span>}
                 <div className="flex items-start justify-between gap-3">
                   <div className="min-w-0">
                     <p className="truncate text-xs font-bold text-white">{conta.fornecedor || 'Fornecedor não informado'}</p>
