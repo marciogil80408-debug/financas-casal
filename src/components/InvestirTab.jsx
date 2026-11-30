@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Activity, Globe, Lock, Plus, Save, ShoppingCart, Sliders, Sparkles, Target, Unlock } from 'lucide-react';
 import {
   Area, AreaChart, Cell, CartesianGrid, Legend, Pie, PieChart,
@@ -38,11 +38,14 @@ const SimulacaoTooltip = ({ active, payload }) => {
 };
 
 function SimulacaoChart({ serieAnual }) {
-  const serieSegura = Array.isArray(serieAnual) ? serieAnual.filter((ponto) => ponto && typeof ponto === 'object') : [];
+  const serieSegura = useMemo(
+    () => Array.isArray(serieAnual) ? serieAnual.filter((ponto) => ponto && typeof ponto === 'object') : [],
+    [serieAnual]
+  );
   const anoFinal = Number(serieSegura[serieSegura.length - 1]?.ano) || 0;
 
   return (
-    <ResponsiveContainer width="100%" height="100%" debounce={80}>
+    <ResponsiveContainer width="100%" height={280} minWidth={0} debounce={80}>
       <AreaChart data={serieSegura} margin={{ top: 8, right: 8, left: 0, bottom: 4 }}>
         <defs>
           <linearGradient id="corPatrimonio" x1="0" y1="0" x2="0" y2="1">
@@ -144,7 +147,10 @@ export default function InvestirTab({ data = {}, actions = {} }) {
   const ipca12m = Number.isFinite(Number(ipcaBruto)) ? Number(ipcaBruto) : 0;
   const fiisValorMercado = Number.isFinite(Number(fiisBruto)) ? Number(fiisBruto) : 0;
   const acoesValorMercado = Number.isFinite(Number(acoesBruto)) ? Number(acoesBruto) : 0;
-  const alocacaoData = Array.isArray(alocacaoBruta) ? alocacaoBruta.filter((item) => item && typeof item === 'object') : [];
+  const alocacaoData = useMemo(
+    () => Array.isArray(alocacaoBruta) ? alocacaoBruta.filter((item) => item && typeof item === 'object') : [],
+    [alocacaoBruta]
+  );
   const patrimonioPessoal = Number.isFinite(Number(patrimonioBruto)) ? Number(patrimonioBruto) : 0;
   const nivelRiqueza = nivelBruto && typeof nivelBruto === 'object' ? {
     nivel: Number(nivelBruto.nivel) || 1, nome: String(nivelBruto.nome || 'Construção'), marco: String(nivelBruto.marco || ''),
@@ -154,12 +160,12 @@ export default function InvestirTab({ data = {}, actions = {} }) {
   const criptos = Array.isArray(criptosBrutos) ? criptosBrutos.filter((item) => item && typeof item === 'object').map((item) => ({ ...item, quantidade: Number(item.quantidade) || 0, precoMedio: Number(item.precoMedio) || 0, totalInvestido: Number(item.totalInvestido) || 0, precoAtual: Number(item.precoAtual) || 0 })) : [];
   const extratoRendas = Array.isArray(extratoBruto) ? extratoBruto.filter((item) => item && typeof item === 'object').map((item) => ({ ...item, valor: Number(item.valor) || 0 })) : [];
   const classesPadrao = ['tesouro', 'fiis', 'acoes', 'exterior', 'cripto'].map((id) => ({ id, nome: id, metaPercentual: 0, valorAtual: 0, percentualAtual: 0, aporteSugerido: 0, ativa: false, nivelDesbloqueio: 1 }));
-  const rebalanceamento = rebalanceamentoBruto && typeof rebalanceamentoBruto === 'object' ? {
+  const rebalanceamento = useMemo(() => rebalanceamentoBruto && typeof rebalanceamentoBruto === 'object' ? {
     aporteMensal: Number(rebalanceamentoBruto.aporteMensal) || 0,
     metas: rebalanceamentoBruto.metas && typeof rebalanceamentoBruto.metas === 'object' ? { tesouro: Number(rebalanceamentoBruto.metas.tesouro) || 0, fiis: Number(rebalanceamentoBruto.metas.fiis) || 0, acoes: Number(rebalanceamentoBruto.metas.acoes) || 0, exterior: Number(rebalanceamentoBruto.metas.exterior) || 0, cripto: Number(rebalanceamentoBruto.metas.cripto) || 0 } : { tesouro: 50, fiis: 50, acoes: 0, exterior: 0, cripto: 0 },
     classes: Array.isArray(rebalanceamentoBruto.classes) ? rebalanceamentoBruto.classes.filter((item) => item && typeof item === 'object') : classesPadrao,
     melhoresOportunidades: { fiis: Array.isArray(rebalanceamentoBruto.melhoresOportunidades?.fiis) ? rebalanceamentoBruto.melhoresOportunidades.fiis.filter(Boolean) : [], acoes: Array.isArray(rebalanceamentoBruto.melhoresOportunidades?.acoes) ? rebalanceamentoBruto.melhoresOportunidades.acoes.filter(Boolean) : [] },
-  } : { aporteMensal: 0, metas: { tesouro: 50, fiis: 50, acoes: 0, exterior: 0, cripto: 0 }, classes: classesPadrao, melhoresOportunidades: { fiis: [], acoes: [] } };
+  } : { aporteMensal: 0, metas: { tesouro: 50, fiis: 50, acoes: 0, exterior: 0, cripto: 0 }, classes: classesPadrao, melhoresOportunidades: { fiis: [], acoes: [] } }, [rebalanceamentoBruto]);
   const noop = () => {};
   const {
     onAbrirAporte = noop, setAporteSimulador = noop, setPrazoSimulador = noop, setTipoMeta = noop, setValorMeta = noop,
@@ -187,6 +193,7 @@ export default function InvestirTab({ data = {}, actions = {} }) {
     try { return localStorage.getItem('financas_casal_cripto_sync') || ''; } catch { return ''; }
   });
   const [carregandoCripto, setCarregandoCripto] = useState(false);
+  const cotacaoEmAndamento = useRef(false);
   const [criptoEditando, setCriptoEditando] = useState(null);
   const [novoCripto, setNovoCripto] = useState({ ticker: '', nome: '', quantidade: '', precoMedio: '', totalInvestido: '', precoAtual: '' });
   const [extratoFiltro, setExtratoFiltro] = useState('todos');
@@ -198,6 +205,8 @@ export default function InvestirTab({ data = {}, actions = {} }) {
   const lucroCripto = (criptoValorMercado ?? criptos.reduce((total, cripto) => total + valorCripto(cripto), 0)) - totalCriptoInvestido;
   const lucroCriptoPercentual = totalCriptoInvestido > 0 ? lucroCripto / totalCriptoInvestido * 100 : 0;
   const atualizarCotacoesCripto = async () => {
+    if (cotacaoEmAndamento.current) return;
+    cotacaoEmAndamento.current = true;
     setCarregandoCripto(true);
     try {
       const resposta = await fetch('https://api.coingecko.com/api/v3/simple/price?ids=bitcoin,ethereum,solana,ripple&vs_currencies=brl');
@@ -212,7 +221,10 @@ export default function InvestirTab({ data = {}, actions = {} }) {
         const cache = JSON.parse(localStorage.getItem('financas_casal_cripto_cache') || 'null');
         if (cache?.json) onAtualizarCotacoesCripto(cache.json);
       } catch { /* fallback silencioso para o precoAtual salvo */ }
-    } finally { setCarregandoCripto(false); }
+    } finally {
+      cotacaoEmAndamento.current = false;
+      setCarregandoCripto(false);
+    }
   };
   useEffect(() => {
     let ultima = 0;
@@ -223,9 +235,23 @@ export default function InvestirTab({ data = {}, actions = {} }) {
       else atualizarCotacoesCripto();
     } catch { atualizarCotacoesCripto(); }
   }, []);
-  useEffect(() => setMetasDraft(rebalanceamento.metas), [rebalanceamento.metas]);
-  useEffect(() => setSelicInput(String(selicAtual)), [selicAtual]);
-  useEffect(() => setIpcaInput(String(ipca12m)), [ipca12m]);
+  const metasAssinatura = JSON.stringify(rebalanceamento.metas);
+  useEffect(() => {
+    setMetasDraft((atual) => {
+      const metas = rebalanceamento.metas;
+      const mesmasMetas = Object.keys(metas).every((chave) => String(atual?.[chave]) === String(metas[chave])) &&
+        Object.keys(atual || {}).every((chave) => Object.prototype.hasOwnProperty.call(metas, chave));
+      return mesmasMetas ? atual : metas;
+    });
+  }, [metasAssinatura]);
+  useEffect(() => {
+    const valor = String(selicAtual);
+    setSelicInput((atual) => atual === valor ? atual : valor);
+  }, [selicAtual]);
+  useEffect(() => {
+    const valor = String(ipca12m);
+    setIpcaInput((atual) => atual === valor ? atual : valor);
+  }, [ipca12m]);
   const forcaDosJuros = simulacao.patrimonioFinal > 0
     ? simulacao.jurosAcumulados / simulacao.patrimonioFinal
     : 0;
@@ -402,7 +428,7 @@ export default function InvestirTab({ data = {}, actions = {} }) {
     (Number(dados.contas?.nubankMarcio?.saldo) || 0) + (Number(dados.contas?.nubankJoelia?.saldo) || 0) +
     (Number(dados.contas?.mercadoPago?.saldo) || 0);
   const rendimentoDiarioEstimado = saldoCofrinhosRendimento * (Number(selicAtual) || 0) / 100 / 252;
-  const extratoFiltrado = extratoRendas.filter((item) => extratoFiltro === 'todos' || (extratoFiltro === 'aportes' ? item.tipo === 'aporte' : ['rendimento', 'dividendo'].includes(item.tipo)));
+  const extratoFiltrado = useMemo(() => extratoRendas.filter((item) => extratoFiltro === 'todos' || (extratoFiltro === 'aportes' ? item.tipo === 'aporte' : ['rendimento', 'dividendo'].includes(item.tipo))), [extratoRendas, extratoFiltro]);
   const graficoEvolucao = useMemo(() => {
     const dias = graficoModo === 'dia' ? 30 : 12;
     const hoje = new Date();
@@ -878,7 +904,7 @@ export default function InvestirTab({ data = {}, actions = {} }) {
 
       <section className="space-y-5 rounded-2xl border border-sky-500/25 bg-slate-900/80 p-5 sm:p-6">
         <div className="flex flex-wrap items-center justify-between gap-3"><div><h3 className="text-base font-bold text-white">Extrato de Rendas & Evolução Diária</h3><p className="mt-1 text-xs text-slate-400">Rendimento diário estimado: {mostrarValor(rendimentoDiarioEstimado)} • projeção mensal: {mostrarValor(rendimentoDiarioEstimado * 21)}</p></div><div className="flex gap-2"><button type="button" onClick={() => setGraficoModo('dia')} className={`rounded-lg px-2 py-1 text-[10px] ${graficoModo === 'dia' ? 'bg-sky-400 text-slate-950' : 'border border-slate-700 text-slate-300'}`}>Dia a Dia (Últimos 30 dias)</button><button type="button" onClick={() => setGraficoModo('mes')} className={`rounded-lg px-2 py-1 text-[10px] ${graficoModo === 'mes' ? 'bg-sky-400 text-slate-950' : 'border border-slate-700 text-slate-300'}`}>Mês a Mês (Últimos 12 meses)</button></div></div>
-        <div className="h-64 w-full"><ResponsiveContainer width="100%" height="100%"><AreaChart data={graficoEvolucao}><CartesianGrid stroke="#1e293b" strokeDasharray="3 3" /><XAxis dataKey="nome" stroke="#64748b" fontSize={10} /><YAxis stroke="#64748b" fontSize={10} tickFormatter={(valor) => ocultarSaldos ? '•••' : `R$${Math.round(valor / 1000)}k`} /><Tooltip formatter={(valor) => ocultarSaldos ? 'R$ •••••' : formatBRL(valor)} /><Legend /><Area type="monotone" dataKey="aportado" name="Aportado (Do Bolso)" stroke="#EAB308" fill="transparent" isAnimationActive={false} /><Area type="monotone" dataKey="ganhos" name="Rendimentos + Crescimento" stroke="#38BDF8" fill="#38BDF8" fillOpacity={0.15} isAnimationActive={false} /></AreaChart></ResponsiveContainer></div>
+        <div className="h-64 w-full min-w-0"><ResponsiveContainer width="100%" height={256} minWidth={0}><AreaChart data={graficoEvolucao}><CartesianGrid stroke="#1e293b" strokeDasharray="3 3" /><XAxis dataKey="nome" stroke="#64748b" fontSize={10} /><YAxis stroke="#64748b" fontSize={10} tickFormatter={(valor) => ocultarSaldos ? '•••' : `R$${Math.round(valor / 1000)}k`} /><Tooltip formatter={(valor) => ocultarSaldos ? 'R$ •••••' : formatBRL(valor)} /><Legend /><Area type="monotone" dataKey="aportado" name="Aportado (Do Bolso)" stroke="#EAB308" fill="transparent" isAnimationActive={false} /><Area type="monotone" dataKey="ganhos" name="Rendimentos + Crescimento" stroke="#38BDF8" fill="#38BDF8" fillOpacity={0.15} isAnimationActive={false} /></AreaChart></ResponsiveContainer></div>
         <form className="grid grid-cols-2 gap-2 sm:grid-cols-5" onSubmit={(event) => { event.preventDefault(); if (onAdicionarExtratoRenda({ ...lancamento, valor: Number(lancamento.valor) })) setLancamento({ ...lancamento, valor: '', observacao: '' }); }}><select value={lancamento.tipo} onChange={(event) => setLancamento((atual) => ({ ...atual, tipo: event.target.value }))} className="rounded-lg border border-slate-700 bg-slate-950 px-2 py-2 text-xs text-white"><option value="aporte">Aporte</option><option value="dividendo">Dividendo</option><option value="rendimento">Rendimento</option></select><input value={lancamento.origem} onChange={(event) => setLancamento((atual) => ({ ...atual, origem: event.target.value }))} placeholder="Origem" className="rounded-lg border border-slate-700 bg-slate-950 px-2 py-2 text-xs text-white" /><input type="number" min="0.01" step="0.01" value={lancamento.valor} onChange={(event) => setLancamento((atual) => ({ ...atual, valor: event.target.value }))} placeholder="Valor R$" className="rounded-lg border border-slate-700 bg-slate-950 px-2 py-2 text-xs text-white" /><input value={lancamento.observacao} onChange={(event) => setLancamento((atual) => ({ ...atual, observacao: event.target.value }))} placeholder="Observação" className="rounded-lg border border-slate-700 bg-slate-950 px-2 py-2 text-xs text-white" /><button type="submit" className="rounded-lg bg-sky-400 px-3 py-2 text-xs font-bold text-slate-950">+ Lançar</button></form>
         <div className="flex gap-2"><select value={extratoFiltro} onChange={(event) => setExtratoFiltro(event.target.value)} className="rounded-lg border border-slate-700 bg-slate-950 px-2 py-2 text-xs text-white"><option value="todos">Todos</option><option value="aportes">Aportes</option><option value="ganhos">Rendimentos & Dividendos</option></select></div>
         <div className="space-y-2">{extratoFiltrado.slice(0, 20).map((item) => <div key={item.id} className="flex items-center justify-between gap-3 rounded-lg border border-slate-800 px-3 py-2 text-xs"><span className="text-slate-300">{item.data} • {item.tipo} • {item.origem}</span><span className="flex items-center gap-2 font-bold text-emerald-300">{mostrarValor(item.valor)}<button type="button" onClick={() => onRemoverExtratoRenda(item.id)} className="text-rose-300">Excluir</button></span></div>)}</div>

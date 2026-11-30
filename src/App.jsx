@@ -531,6 +531,8 @@ export default function App() {
   const [brapiToken, setBrapiToken] = useState(() => localStorage.getItem('brapi_token_v1') || '');
   const atualizarCotacoesB3Ref = useRef(null);
   const brapiTokenAtualRef = useRef(brapiToken);
+  const brapiRequestInFlightRef = useRef(false);
+  const brapiAutoFetchRef = useRef(false);
   const [filtroRadar, setFiltroRadar] = useState('todos');
   const [carregandoB3, setCarregandoB3] = useState(false);
   const [ultimaSync, setUltimaSync] = useState(null);
@@ -566,7 +568,9 @@ export default function App() {
 
   useEffect(() => {
     const aportePadrao = Number(dados.aporteMensalBase);
-    if (Number.isFinite(aportePadrao) && aportePadrao >= 0) setAporteSimulador(aportePadrao);
+    if (Number.isFinite(aportePadrao) && aportePadrao >= 0) {
+      setAporteSimulador((atual) => atual === aportePadrao ? atual : aportePadrao);
+    }
   }, [dados.aporteMensalBase]);
 
   useEffect(() => {
@@ -788,11 +792,13 @@ export default function App() {
       setErroB3('Cole seu token gratuito da Brapi.dev para puxar preços ao vivo da B3.');
       return;
     }
+    if (brapiRequestInFlightRef.current) return;
     const cacheKey = `brapi_cotacoes_v1_${tokenUsar}`;
     try {
       const cache = JSON.parse(localStorage.getItem(cacheKey) || 'null');
       if (cache && Array.isArray(cache.ativos) && Number.isFinite(Number(cache.timestamp)) && Date.now() - Number(cache.timestamp) < 15 * 60 * 1000) {
-        setAtivos(normalizarAtivos(cache.ativos));
+        const ativosDoCache = normalizarAtivos(cache.ativos);
+        setAtivos((atuais) => JSON.stringify(atuais) === JSON.stringify(ativosDoCache) ? atuais : ativosDoCache);
         setUltimaSync(cache.horario || new Date(Number(cache.timestamp)).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' }));
         setErroB3('');
         return;
@@ -800,6 +806,7 @@ export default function App() {
     } catch {
       // Cache indisponível: usa os preços já salvos.
     }
+    brapiRequestInFlightRef.current = true;
     setCarregandoB3(true);
     setErroB3('');
     try {
@@ -825,7 +832,7 @@ export default function App() {
       );
       const ativosSeguros = normalizarAtivos(listaAtualizada);
       const horario = new Date().toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
-      setAtivos(ativosSeguros);
+      setAtivos((atuais) => JSON.stringify(atuais) === JSON.stringify(ativosSeguros) ? atuais : ativosSeguros);
       setUltimaSync(horario);
       try {
         localStorage.setItem(cacheKey, JSON.stringify({ ativos: ativosSeguros, timestamp: Date.now(), horario }));
@@ -835,6 +842,7 @@ export default function App() {
     } catch {
       setErroB3('Não foi possível conectar na API agora. Verifique seu token ou internet.');
     } finally {
+      brapiRequestInFlightRef.current = false;
       setCarregandoB3(false);
     }
   };
@@ -846,6 +854,8 @@ export default function App() {
 
   useEffect(() => {
     if (!hidratado || !brapiTokenAtualRef.current) return undefined;
+    if (brapiAutoFetchRef.current) return undefined;
+    brapiAutoFetchRef.current = true;
     let ativo = true;
     const timer = window.setTimeout(() => {
       if (ativo) atualizarCotacoesB3Ref.current(brapiTokenAtualRef.current);
@@ -1056,12 +1066,14 @@ export default function App() {
     return { ...resultado, meta };
   }, [patrimonioPessoal, aporteSimulador, prazoSimulador, taxaReal, tipoMeta, valorMeta]);
 
-  const alocacaoData = classesAtivas.map((classe) => ({
+  const classesAtivasAssinatura = classesAtivas.join('|');
+  const metasNivelAssinatura = JSON.stringify(metasNivel);
+  const alocacaoData = useMemo(() => classesAtivas.map((classe) => ({
     name: NOMES_CLASSES_INVESTIMENTO[classe],
     value: metasNivel[classe],
     valorMes: Math.round(dados.aporteMensalBase * metasNivel[classe] / 100),
     color: CORES_CLASSES_INVESTIMENTO[classe],
-  })).filter((item) => item.value > 0);
+  })).filter((item) => item.value > 0), [classesAtivasAssinatura, metasNivelAssinatura, dados.aporteMensalBase]);
 
   const rebalanceamento = useMemo(() => {
     const metas = metasNivel;
@@ -1277,29 +1289,36 @@ export default function App() {
 
   const sincronizarMetasNivel = () => {
     const metas = METAS_RIQUEZA[Math.min(4, Math.max(1, nivelRiqueza.nivel))] || METAS_RIQUEZA[1];
+    const classes = Object.keys(metas).filter((classe) => nivelRiqueza.nivel >= ({ tesouro: 1, fiis: 1, acoes: 2, exterior: 3, cripto: 4 }[classe]));
     setDados((prev) => ({
       ...prev,
-      metasAlocacao: { ...metas },
-      metasAlocacaoCustomizadas: false,
-      metasAlocacaoClasses: Object.keys(metas).filter((classe) => nivelRiqueza.nivel >= ({ tesouro: 1, fiis: 1, acoes: 2, exterior: 3, cripto: 4 }[classe])),
+      ...(JSON.stringify(prev.metasAlocacao) === JSON.stringify(metas) &&
+        prev.metasAlocacaoCustomizadas === false &&
+        JSON.stringify(prev.metasAlocacaoClasses) === JSON.stringify(classes)
+        ? {}
+        : { metasAlocacao: { ...metas }, metasAlocacaoCustomizadas: false, metasAlocacaoClasses: classes }),
     }));
   };
 
   const salvarCriptos = (criptos) => {
     if (!Array.isArray(criptos)) return false;
-    setDados((prev) => ({ ...prev, criptos }));
+    setDados((prev) => JSON.stringify(prev.criptos || []) === JSON.stringify(criptos)
+      ? prev
+      : { ...prev, criptos });
     return true;
   };
 
   const atualizarCotacoesCripto = (cotacoes) => {
     if (!cotacoes || typeof cotacoes !== 'object') return;
-    setDados((prev) => ({
-      ...prev,
-      criptos: (prev.criptos || []).map((cripto) => ({
+    setDados((prev) => {
+      const criptosAtualizados = (prev.criptos || []).map((cripto) => ({
         ...cripto,
         precoAtual: Number(cotacoes[{ bitcoin: 'bitcoin', ethereum: 'ethereum', solana: 'solana', ripple: 'ripple' }[cripto.id]]?.brl) || cripto.precoAtual,
-      })),
-    }));
+      }));
+      return JSON.stringify(prev.criptos || []) === JSON.stringify(criptosAtualizados)
+        ? prev
+        : { ...prev, criptos: criptosAtualizados };
+    });
   };
 
   const adicionarExtratoRenda = (registro) => {
