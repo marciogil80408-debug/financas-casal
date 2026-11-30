@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Plus, Trash2, Wallet } from 'lucide-react';
+import { ArrowRightLeft, Plus, Trash2, Wallet } from 'lucide-react';
 import { formatBRL } from '../utils/simulacao';
 
 const mesAtualISO = () => {
@@ -15,6 +15,10 @@ export default function DoceriaTab({
   onSalvarReceita,
   onExcluirReceita,
   onRegistrarVenda,
+  cartoes = [],
+  comprasCartao = [],
+  onAtualizarCaixaGiro,
+  onFazerAcertoJM,
   ocultarSaldos = true,
 }) {
   const [mesSelecionado, setMesSelecionado] = useState(mesAtualISO);
@@ -26,6 +30,10 @@ export default function DoceriaTab({
   const [quantidadeUnidades, setQuantidadeUnidades] = useState('1');
   const [margemDesejada, setMargemDesejada] = useState('50');
   const [percentualReinvestir, setPercentualReinvestir] = useState('50');
+  const [valoresGiro, setValoresGiro] = useState({
+    picpayDiaADiaDoceria: '',
+    mercadoPagoDoceria: '',
+  });
   const movimentos = Array.isArray(dados.movimentosDoceria) ? dados.movimentosDoceria : [];
   const movimentosDoMes = movimentos.filter(
     (movimento) => movimento.dataISO?.startsWith(`${mesSelecionado}-`)
@@ -53,6 +61,57 @@ export default function DoceriaTab({
   const percentualReinvestirNumerico = Math.min(100, Math.max(0, Number(percentualReinvestir) || 0));
   const receitasSalvas = Array.isArray(dados.receitasSalvas) ? dados.receitasSalvas : [];
   const precoVendaTotal = Math.round(precoVendaSugerido * unidades * 100) / 100;
+  const caixaPicPay = Math.max(0, Number(dados.picpayDiaADiaDoceria) || 0);
+  const caixaMercadoPago = Math.max(0, Number(dados.mercadoPagoDoceria) || 0);
+  const caixaGiroTotal = caixaPicPay + caixaMercadoPago;
+  const mesAtual = mesAtualISO();
+  const compraDoceriaEmAberto = (compra) => (
+    compra?.centroCusto === 'JM Docinhos' &&
+    compra?.reembolsadoMes !== mesAtual &&
+    (compra?.tipo === 'parcelada'
+      ? Number(compra.parcelaAtual) <= Number(compra.totalParcelas)
+      : compra?.dataISO?.startsWith(`${mesAtual}-`))
+  );
+  const dividasDoceria = cartoes
+    .filter((cartao) => cartao?.ativo !== false)
+    .map((cartao) => ({
+      cartao,
+      compras: comprasCartao.filter((compra) => (
+        compra?.cartaoId === cartao.id && compraDoceriaEmAberto(compra)
+      )),
+    }))
+    .map((item) => ({
+      ...item,
+      total: item.compras.reduce((total, compra) => total + (Number(compra.valorParcela) || 0), 0),
+    }))
+    .filter((item) => item.total > 0)
+    .sort((a, b) => (
+      (Number(a.cartao.diaVencimento) || 99) - (Number(b.cartao.diaVencimento) || 99)
+    ));
+  const totalDevidoDoceria = dividasDoceria.reduce((total, item) => total + item.total, 0);
+
+  const ajustarCaixaGiro = (campo, delta) => {
+    const atual = Math.max(0, Number(dados[campo]) || 0);
+    const valor = Number(valoresGiro[campo]);
+    if (!Number.isFinite(valor) || valor <= 0 || (delta < 0 && valor > atual)) return;
+    onAtualizarCaixaGiro?.(campo, atual + (delta * valor));
+    setValoresGiro((prev) => ({ ...prev, [campo]: '' }));
+  };
+
+  const pagarDividaDoceria = (item) => {
+    const escolha = window.prompt(
+      `Pagar ${formatBRL(item.total)} de ${item.cartao.nome}. Digite 1 para PicPay Dia a Dia ou 2 para Mercado Pago.`
+    );
+    const campo = escolha === '1'
+      ? 'picpayDiaADiaDoceria'
+      : escolha === '2' ? 'mercadoPagoDoceria' : null;
+    if (!campo) return;
+    if (item.total > Number(dados[campo] || 0)) {
+      window.alert('Saldo insuficiente neste cofrinho operacional.');
+      return;
+    }
+    onFazerAcertoJM?.(item.cartao.id, campo);
+  };
 
   const salvarReceita = () => {
     const nome = produto.trim();
@@ -98,6 +157,88 @@ export default function DoceriaTab({
 
   return (
     <div className="grid w-full grid-cols-1 gap-6 lg:grid-cols-2">
+      <section className="space-y-4 lg:col-span-2 rounded-2xl border border-emerald-500/20 bg-slate-900/80 p-5 sm:p-6">
+        <div>
+          <h3 className="text-base font-bold text-white">Caixa de Giro / Contas a Pagar (2 Cofrinhos da Doceria)</h3>
+          <p className="mt-1 text-xs text-slate-400">Caixas operacionais da JM Docinhos, separados do Cofrinho 110% CDI.</p>
+        </div>
+        <div className="grid gap-3 md:grid-cols-2">
+          {[
+            ['picpayDiaADiaDoceria', 'PicPay Dia a Dia (Márcio) • 100% CDI', caixaPicPay],
+            ['mercadoPagoDoceria', 'Mercado Pago (Joélia) • 105% CDI', caixaMercadoPago],
+          ].map(([campo, titulo, saldo]) => (
+            <div key={campo} className="rounded-xl border border-slate-800 bg-slate-950/70 p-4">
+              <p className="text-xs font-semibold text-emerald-300">{titulo}</p>
+              <p className="mt-2 text-2xl font-bold text-white">{mostrarSaldo(saldo)}</p>
+              <input
+                type="number"
+                min="0.01"
+                step="0.01"
+                value={valoresGiro[campo]}
+                onChange={(event) => setValoresGiro((prev) => ({ ...prev, [campo]: event.target.value }))}
+                placeholder="Valor (R$)"
+                aria-label={`Valor para movimentar ${titulo}`}
+                className="mt-3 w-full rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-xs text-white"
+              />
+              <div className="mt-3 flex gap-2">
+                <button type="button" onClick={() => ajustarCaixaGiro(campo, 1)} className="flex-1 rounded-lg bg-emerald-500 px-3 py-2 text-xs font-bold text-slate-950">+ Colocar</button>
+                <button type="button" onClick={() => ajustarCaixaGiro(campo, -1)} className="flex-1 rounded-lg border border-slate-700 px-3 py-2 text-xs font-bold text-slate-300">- Retirar</button>
+              </div>
+            </div>
+          ))}
+        </div>
+        <div className="rounded-xl border border-amber-500/20 bg-amber-500/5 p-4">
+          <p className="text-xs text-amber-200">Total Disponível para Pagar Contas</p>
+          <p className="mt-1 text-2xl font-bold text-white">{mostrarSaldo(caixaGiroTotal)}</p>
+        </div>
+      </section>
+
+      <section className="space-y-4 lg:col-span-2 rounded-2xl border border-amber-500/20 bg-slate-900/80 p-5 sm:p-6">
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div>
+            <h3 className="text-base font-bold text-white">Contas a Pagar nos Cartões (JM Docinhos)</h3>
+            <p className="mt-1 text-xs text-slate-400">Compras e parcelas em aberto da doceria, em todos os cartões.</p>
+          </div>
+          <div className="text-right">
+            <p className="text-xs text-slate-400">Total Devido nos Cartões (JM Docinhos)</p>
+            <p className="mt-1 text-xl font-bold text-white">{mostrarSaldo(totalDevidoDoceria)}</p>
+          </div>
+        </div>
+        <p className={`rounded-lg px-3 py-2 text-xs font-semibold ${caixaGiroTotal >= totalDevidoDoceria ? 'bg-emerald-500/10 text-emerald-300' : 'bg-rose-500/10 text-rose-300'}`}>
+          {caixaGiroTotal >= totalDevidoDoceria
+            ? `Caixa cobre tudo • Sobra estimada: ${mostrarSaldo(caixaGiroTotal - totalDevidoDoceria)}`
+            : `Falta juntar nas vendas: ${mostrarSaldo(totalDevidoDoceria - caixaGiroTotal)}`}
+        </p>
+        {dividasDoceria.length === 0 ? (
+          <p className="rounded-xl border border-slate-800 bg-slate-950/50 p-5 text-sm text-slate-400">Nenhuma compra da Doceria pendente nos cartões</p>
+        ) : (
+          <div className="space-y-3">
+            {dividasDoceria.map(({ cartao, compras, total }) => (
+              <details key={cartao.id} className="rounded-xl border border-slate-800 bg-slate-950/60 p-4">
+                <summary className="flex cursor-pointer list-none flex-wrap items-center justify-between gap-3">
+                  <div>
+                    <p className="text-sm font-bold text-white">{cartao.nome || cartao.apelido || cartao.modelo}</p>
+                    <p className="mt-1 text-[11px] text-slate-400">{cartao.titular || 'Titular não informado'} • {cartao.diaVencimento ? `Venc. dia ${cartao.diaVencimento}` : 'Venc. não informado'}</p>
+                  </div>
+                  <span className="text-sm font-bold text-amber-300">{mostrarSaldo(total)}</span>
+                </summary>
+                <div className="mt-3 space-y-2 border-t border-slate-800 pt-3">
+                  {compras.map((compra) => (
+                    <div key={compra.id} className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                      <span className="text-slate-300">{compra.descricao} • {compra.tipo === 'parcelada' ? `${compra.parcelaAtual}/${compra.totalParcelas}` : compra.dataISO}</span>
+                      <span className="font-semibold text-white">{mostrarSaldo(compra.valorParcela)}</span>
+                    </div>
+                  ))}
+                  <button type="button" onClick={() => pagarDividaDoceria({ cartao, total })} className="mt-2 flex items-center gap-1 rounded-lg bg-amber-400 px-3 py-2 text-xs font-bold text-slate-950">
+                    <ArrowRightLeft className="h-3.5 w-3.5" /> Pagar / Quitar da Doceria
+                  </button>
+                </div>
+              </details>
+            ))}
+          </div>
+        )}
+      </section>
+
       <div className="space-y-4">
         <div className="rounded-2xl border border-slate-800 bg-slate-900/80 p-6">
           <p className="text-xs font-medium text-amber-400">Cofrinho PicPay • 110% CDI</p>

@@ -285,7 +285,7 @@ export default function CartoesTab({
 
   const confirmarAcerto = (cartao, reembolso) => {
     if (!window.confirm(`Deduzir ${valorMonetario(reembolso)} do Cofrinho Doceria e marcar este cartão como acertado?`)) return;
-    if (onFazerAcertoJM(cartao.id)) {
+    if (onFazerAcertoJM(cartao.id, 'picpayDiaADiaDoceria')) {
       setMensagemAcerto(`Acerto de ${valorMonetario(reembolso)} registrado para ${cartao.nome}.`);
     } else {
       setMensagemAcerto('Saldo insuficiente no Cofrinho Doceria para este acerto.');
@@ -459,14 +459,14 @@ export default function CartoesTab({
               </div>
               <button
                 type="button"
-                disabled={Number(dados.doceriaSaldo) < resumo.reembolsoJM}
+                disabled={Math.max(Number(dados.picpayDiaADiaDoceria) || 0, Number(dados.mercadoPagoDoceria) || 0) < resumo.reembolsoJM}
                 onClick={() => confirmarAcerto(cartao, resumo.reembolsoJM)}
                 className="flex cursor-pointer items-center gap-1 rounded-lg bg-amber-400 px-2.5 py-2 text-[10px] font-bold text-slate-950 disabled:cursor-not-allowed disabled:opacity-50"
               >
                 <ArrowRightLeft className="h-3.5 w-3.5" /> Fazer Acerto com Cofrinho Doceria
               </button>
             </div>
-            {Number(dados.doceriaSaldo) < resumo.reembolsoJM && (
+            {Math.max(Number(dados.picpayDiaADiaDoceria) || 0, Number(dados.mercadoPagoDoceria) || 0) < resumo.reembolsoJM && (
               <p className="mt-2 text-[10px] text-rose-300">Saldo insuficiente no Cofrinho Doceria.</p>
             )}
           </div>

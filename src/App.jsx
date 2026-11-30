@@ -72,6 +72,8 @@ const INITIAL_DATA = {
   nubankDestino: 'folga',
   mercadoPagoSaldo: 0,
   doceriaSaldo: 3908.53,
+  picpayDiaADiaDoceria: 0,
+  mercadoPagoDoceria: 0,
   doceriaTeto: 50000,
   contas: {
     picpayMarcio121: { saldo: 10010.09, regra121CumpridaMes: false },
@@ -154,6 +156,8 @@ const normalizarDados = (dados) => {
   const nubankLegado = saldoSeguro(dadosComPadrao.nubankSaldo, INITIAL_DATA.nubankSaldo);
   const mercadoPagoLegado = saldoSeguro(dadosComPadrao.mercadoPagoSaldo, INITIAL_DATA.mercadoPagoSaldo);
   const doceriaSaldo = saldoSeguro(dadosComPadrao.doceriaSaldo, INITIAL_DATA.doceriaSaldo);
+  const picpayDiaADiaDoceria = saldoSeguro(dadosComPadrao.picpayDiaADiaDoceria, 0);
+  const mercadoPagoDoceria = saldoSeguro(dadosComPadrao.mercadoPagoDoceria, 0);
   const saldoPicPay121 = contasSalvas
     ? saldoSeguro(contasSalvas.picpayMarcio121?.saldo, reservaLegada)
     : reservaLegada;
@@ -234,6 +238,8 @@ const normalizarDados = (dados) => {
   return {
     ...dadosComPadrao,
     doceriaSaldo,
+    picpayDiaADiaDoceria,
+    mercadoPagoDoceria,
     reservaPicPay: saldoPicPay121,
     aporteMensalBase: saldoInvestimentoSeguro(
       dadosComPadrao.aporteMensalBase,
@@ -1361,7 +1367,7 @@ export default function App() {
     }));
   };
 
-  const fazerAcertoJMCartao = (cartaoId) => {
+  const fazerAcertoJMCartao = (cartaoId, contaOperacional = 'picpayDiaADiaDoceria') => {
     const mesAtual = mesAtualCartoes();
     const elegiveis = dados.comprasCartao.filter((compra) => (
       compra.cartaoId === cartaoId &&
@@ -1372,18 +1378,13 @@ export default function App() {
         : compra.dataISO?.startsWith(`${mesAtual}-`))
     ));
     const valorReembolso = elegiveis.reduce((total, compra) => total + compra.valorParcela, 0);
-    if (valorReembolso <= 0 || valorReembolso > Number(dados.doceriaSaldo || 0)) return false;
+    const saldosOperacionais = ['picpayDiaADiaDoceria', 'mercadoPagoDoceria'];
+    if (!saldosOperacionais.includes(contaOperacional)) return false;
+    if (valorReembolso <= 0 || valorReembolso > Number(dados[contaOperacional] || 0)) return false;
     const ids = new Set(elegiveis.map((compra) => compra.id));
     setDados((prev) => ({
       ...prev,
-      doceriaSaldo: Math.max(0, Number(prev.doceriaSaldo) - valorReembolso),
-      contas: {
-        ...(prev.contas || INITIAL_DATA.contas),
-        picpayJMDocinhos: {
-          ...(prev.contas || INITIAL_DATA.contas).picpayJMDocinhos,
-          saldo: Math.max(0, Number(prev.doceriaSaldo) - valorReembolso),
-        },
-      },
+      [contaOperacional]: Math.max(0, Number(prev[contaOperacional]) - valorReembolso),
       comprasCartao: prev.comprasCartao.map((compra) => (
         ids.has(compra.id) ? { ...compra, reembolsadoMes: mesAtual } : compra
       )),
@@ -1859,6 +1860,13 @@ export default function App() {
               onSalvarReceita={salvarReceitaDoceria}
               onExcluirReceita={excluirReceitaDoceria}
               onRegistrarVenda={registrarVendaPrecificada}
+              cartoes={dados.cartoes}
+              comprasCartao={dados.comprasCartao}
+              onAtualizarCaixaGiro={(campo, valor) => {
+                setDados((prev) => ({ ...prev, [campo]: Math.max(0, Number(valor) || 0) }));
+                return true;
+              }}
+              onFazerAcertoJM={fazerAcertoJMCartao}
               ocultarSaldos={ocultarSaldos}
             />
           )}
