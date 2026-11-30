@@ -1,5 +1,7 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { ArrowRightLeft, Plus, Trash2, Wallet } from 'lucide-react';
+import { collection, onSnapshot } from 'firebase/firestore';
+import { dbFabrica } from '../firebaseFabrica';
 import { formatBRL } from '../utils/simulacao';
 
 const mesAtualISO = () => {
@@ -34,6 +36,42 @@ export default function DoceriaTab({
     picpayDiaADiaDoceria: '',
     mercadoPagoDoceria: '',
   });
+  const [fabrica, setFabrica] = useState({ transacoes: [], devedores: [], contasPagar: [] });
+  const [fabricaStatus, setFabricaStatus] = useState('conectando');
+  const [fabricaErro, setFabricaErro] = useState('');
+  const [ocultarCartoesFabrica, setOcultarCartoesFabrica] = useState(true);
+  const [percentualDivisao, setPercentualDivisao] = useState('50');
+
+  useEffect(() => {
+    let leiturasConcluidas = 0;
+    let ativo = true;
+    const leituras = [
+      ['transacoes', 'transacoes'],
+      ['devedores', 'devedores'],
+      ['contasPagar', 'contas_pagar'],
+    ].map(([chave, colecao]) => onSnapshot(
+      collection(dbFabrica, colecao),
+      (snapshot) => {
+        if (!ativo) return;
+        setFabrica((anterior) => ({ ...anterior, [chave]: snapshot.docs.map((item) => ({ id: item.id, ...item.data() })) }));
+        leiturasConcluidas += 1;
+        if (leiturasConcluidas === 3) {
+          setFabricaStatus('conectada');
+          setFabricaErro('');
+        }
+      },
+      (error) => {
+        if (!ativo) return;
+        console.warn(`Não foi possível ler a coleção ${colecao} da Fábrica JM.`, error);
+        setFabricaStatus('erro');
+        setFabricaErro('Leitura da Fábrica JM indisponível no momento.');
+      }
+    ));
+    return () => {
+      ativo = false;
+      leituras.forEach((desinscrever) => desinscrever());
+    };
+  }, []);
   const movimentos = Array.isArray(dados.movimentosDoceria) ? dados.movimentosDoceria : [];
   const movimentosDoMes = movimentos.filter(
     (movimento) => movimento.dataISO?.startsWith(`${mesSelecionado}-`)
@@ -89,6 +127,44 @@ export default function DoceriaTab({
       (Number(a.cartao.diaVencimento) || 99) - (Number(b.cartao.diaVencimento) || 99)
     ));
   const totalDevidoDoceria = dividasDoceria.reduce((total, item) => total + item.total, 0);
+  const dataFabricaISO = (valor) => {
+    if (typeof valor === 'string') return valor.slice(0, 10);
+    if (valor?.toDate) return valor.toDate().toISOString().slice(0, 10);
+    if (valor instanceof Date) return valor.toISOString().slice(0, 10);
+    return '';
+  };
+  const formaCartao = (valor) => ['cartão', 'cartao'].includes(String(valor || '').trim().toLowerCase());
+  const contasPagarFabrica = fabrica.contasPagar
+    .map((conta) => ({
+      ...conta,
+      saldo: Math.max(0, Number(conta.valorTotal || 0) - Number(conta.valorPago || 0)),
+    }))
+    .filter((conta) => conta.saldo > 0 && (!ocultarCartoesFabrica || !formaCartao(conta.formaPagamento)));
+  const totalPendenteFabrica = contasPagarFabrica.reduce((total, conta) => total + conta.saldo, 0);
+  const totalGeralPagar = totalDevidoDoceria + totalPendenteFabrica;
+  const mesDRE = mesSelecionado;
+  const transacoesDoMes = fabrica.transacoes.filter((transacao) => dataFabricaISO(transacao.data).startsWith(`${mesDRE}-`));
+  const faturamentoFabrica = transacoesDoMes
+    .filter((transacao) => transacao.tipo === 'entrada')
+    .reduce((total, transacao) => total + (Number(transacao.valor) || 0), 0);
+  const custoFabricacao = transacoesDoMes
+    .filter((transacao) => transacao.tipo === 'entrada')
+    .reduce((total, transacao) => total + (Number(transacao.custo) || 0), 0);
+  const despesasFabrica = transacoesDoMes
+    .filter((transacao) => transacao.tipo === 'saida' && !String(transacao.descricao || '').startsWith('Retirada de Lucro'))
+    .reduce((total, transacao) => total + (Number(transacao.valor) || 0), 0);
+  const retiradasLucro = transacoesDoMes
+    .filter((transacao) => transacao.tipo === 'saida' && String(transacao.descricao || '').startsWith('Retirada de Lucro'))
+    .reduce((total, transacao) => total + (Number(transacao.valor) || 0), 0);
+  const aReceberRua = fabrica.devedores.reduce((total, devedor) => total + (Number(devedor.valor) || 0), 0);
+  const resultadoLiquido = faturamentoFabrica - despesasFabrica - totalGeralPagar;
+  const margemBruta = faturamentoFabrica > 0 ? ((faturamentoFabrica - custoFabricacao) / faturamentoFabrica) * 100 : 0;
+  const margemLiquida = faturamentoFabrica > 0 ? (resultadoLiquido / faturamentoFabrica) * 100 : 0;
+  const percentualDivisaoNumerico = Math.min(100, Math.max(0, Number(percentualDivisao) || 0));
+  const resultadoPositivo = Math.max(0, resultadoLiquido);
+  const valorCofrinho110 = resultadoPositivo * percentualDivisaoNumerico / 100;
+  const proLaboreBruto = resultadoPositivo - valorCofrinho110;
+  const proLaboreLivre = Math.max(0, proLaboreBruto - retiradasLucro);
 
   const ajustarCaixaGiro = (campo, delta) => {
     const atual = Math.max(0, Number(dados[campo]) || 0);
@@ -157,6 +233,11 @@ export default function DoceriaTab({
 
   return (
     <div className="grid w-full grid-cols-1 gap-6 lg:grid-cols-2">
+      <div className="flex items-center justify-end gap-2 text-[11px] lg:col-span-2">
+        <span className={`rounded-full border px-2.5 py-1 ${fabricaStatus === 'conectada' ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-300' : fabricaStatus === 'erro' ? 'border-amber-500/30 bg-amber-500/10 text-amber-300' : 'border-slate-700 bg-slate-900 text-slate-400'}`}>
+          {fabricaStatus === 'conectada' ? 'Fábrica JM Conectada' : fabricaStatus === 'erro' ? fabricaErro : 'Conectando à Fábrica JM…'}
+        </span>
+      </div>
       <section className="space-y-4 lg:col-span-2 rounded-2xl border border-emerald-500/20 bg-slate-900/80 p-5 sm:p-6">
         <div>
           <h3 className="text-base font-bold text-white">Caixa de Giro / Contas a Pagar (2 Cofrinhos da Doceria)</h3>
@@ -204,10 +285,15 @@ export default function DoceriaTab({
             <p className="mt-1 text-xl font-bold text-white">{mostrarSaldo(totalDevidoDoceria)}</p>
           </div>
         </div>
+        <div className="grid gap-2 sm:grid-cols-3">
+          <div className="rounded-lg bg-slate-950/60 p-3"><p className="text-[10px] text-slate-500">Cartões JM</p><p className="mt-1 text-sm font-bold text-white">{mostrarSaldo(totalDevidoDoceria)}</p></div>
+          <div className="rounded-lg bg-slate-950/60 p-3"><p className="text-[10px] text-slate-500">Fábrica JM</p><p className="mt-1 text-sm font-bold text-white">{mostrarSaldo(totalPendenteFabrica)}</p></div>
+          <div className="rounded-lg bg-amber-500/5 p-3"><p className="text-[10px] text-amber-200">Total Geral a Pagar</p><p className="mt-1 text-sm font-bold text-white">{mostrarSaldo(totalGeralPagar)}</p></div>
+        </div>
         <p className={`rounded-lg px-3 py-2 text-xs font-semibold ${caixaGiroTotal >= totalDevidoDoceria ? 'bg-emerald-500/10 text-emerald-300' : 'bg-rose-500/10 text-rose-300'}`}>
-          {caixaGiroTotal >= totalDevidoDoceria
-            ? `Caixa cobre tudo • Sobra estimada: ${mostrarSaldo(caixaGiroTotal - totalDevidoDoceria)}`
-            : `Falta juntar nas vendas: ${mostrarSaldo(totalDevidoDoceria - caixaGiroTotal)}`}
+          {caixaGiroTotal >= totalGeralPagar
+            ? `Cobertura de Caixa: sobra estimada ${mostrarSaldo(caixaGiroTotal - totalGeralPagar)}`
+            : `Cobertura de Caixa: falta juntar nas vendas ${mostrarSaldo(totalGeralPagar - caixaGiroTotal)}`}
         </p>
         {dividasDoceria.length === 0 ? (
           <p className="rounded-xl border border-slate-800 bg-slate-950/50 p-5 text-sm text-slate-400">Nenhuma compra da Doceria pendente nos cartões</p>
@@ -237,6 +323,98 @@ export default function DoceriaTab({
             ))}
           </div>
         )}
+      </section>
+
+      <section className="space-y-4 lg:col-span-2 rounded-2xl border border-sky-500/20 bg-slate-900/80 p-5 sm:p-6">
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div>
+            <h3 className="text-base font-bold text-white">Contas a Pagar da Fábrica JM</h3>
+            <p className="mt-1 text-xs text-slate-400">Pendências lidas em tempo real do banco da fábrica.</p>
+          </div>
+          <label className="flex items-center gap-2 text-[11px] text-slate-300">
+            <input type="checkbox" checked={ocultarCartoesFabrica} onChange={(event) => setOcultarCartoesFabrica(event.target.checked)} />
+            Ocultar forma “Cartão” da Fábrica
+          </label>
+        </div>
+        {contasPagarFabrica.length === 0 ? (
+          <p className="rounded-xl border border-slate-800 bg-slate-950/50 p-4 text-xs text-slate-400">Nenhuma conta pendente encontrada.</p>
+        ) : (
+          <div className="grid gap-2 md:grid-cols-2">
+            {contasPagarFabrica.map((conta) => (
+              <div key={conta.id} className="rounded-xl border border-slate-800 bg-slate-950/60 p-3">
+                <div className="flex items-start justify-between gap-3">
+                  <div className="min-w-0">
+                    <p className="truncate text-xs font-bold text-white">{conta.fornecedor || 'Fornecedor não informado'}</p>
+                    <p className="mt-1 text-[11px] text-slate-400">{conta.descricao || 'Conta da Fábrica JM'}</p>
+                  </div>
+                  <p className="shrink-0 text-sm font-bold text-amber-300">{mostrarSaldo(conta.saldo)}</p>
+                </div>
+                <p className="mt-2 text-[10px] text-slate-500">{conta.formaPagamento || 'Forma não informada'} • Vencimento: {dataFabricaISO(conta.dataVencimento) || 'não informado'}</p>
+              </div>
+            ))}
+          </div>
+        )}
+      </section>
+
+      <section className="space-y-4 lg:col-span-2 rounded-2xl border border-amber-500/20 bg-slate-900/80 p-5 sm:p-6">
+        <div>
+          <h3 className="text-base font-bold text-white">Contador MJ — Balanço Mensal (DRE) & Divisão do Lucro</h3>
+          <p className="mt-1 text-xs text-slate-400">Dados da Fábrica JM combinados com os compromissos da doceria.</p>
+        </div>
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <label className="flex items-center gap-2 text-xs text-slate-400">
+            Mês
+            <input type="month" value={mesSelecionado} onChange={(event) => setMesSelecionado(event.target.value || mesAtualISO())} className="rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white" />
+          </label>
+          <label className="flex items-center gap-2 text-xs text-slate-400">
+            Divisão para Cofrinho 110% (%):
+            <input type="number" min="0" max="100" step="1" value={percentualDivisao} onChange={(event) => setPercentualDivisao(event.target.value)} className="w-20 rounded-lg border border-slate-700 bg-slate-950 px-2 py-2 text-sm text-white" />
+          </label>
+        </div>
+        <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-4">
+          {[
+            ['Faturamento Realizado', faturamentoFabrica],
+            ['A Receber na Rua (Geral)', aReceberRua],
+            ['Custo de Fabricação (CMV)', custoFabricacao],
+            ['Despesas Operacionais Pagas', despesasFabrica],
+            ['Retiradas de Lucro', retiradasLucro],
+            ['Compromissos Pendentes', totalGeralPagar],
+            ['Resultado Líquido do Mês', resultadoLiquido],
+            ['Margem Bruta / Líquida', `${margemBruta.toFixed(1)}% / ${margemLiquida.toFixed(1)}%`],
+          ].map(([rotulo, valor]) => (
+            <div key={rotulo} className="rounded-xl border border-slate-800 bg-slate-950/60 p-3">
+              <p className="text-[10px] text-slate-500">{rotulo}</p>
+              <p className="mt-1 text-sm font-bold text-white">{typeof valor === 'number' ? mostrarSaldo(valor) : valor}</p>
+            </div>
+          ))}
+        </div>
+        <div className="rounded-xl border border-emerald-500/20 bg-emerald-500/5 p-4">
+          <p className="text-xs font-bold text-emerald-200">Divisão do que Sobrou</p>
+          <div className="mt-2 grid gap-2 sm:grid-cols-3 text-xs">
+            <span className="text-slate-300">Cofrinho JM 110%: <strong className="text-emerald-300">{mostrarSaldo(valorCofrinho110)}</strong></span>
+            <span className="text-slate-300">Pró-labore bruto: <strong className="text-amber-300">{mostrarSaldo(proLaboreBruto)}</strong></span>
+            <span className="text-slate-300">Livre após retiradas: <strong className="text-white">{mostrarSaldo(proLaboreLivre)}</strong></span>
+          </div>
+          <p className="mt-2 text-[10px] text-slate-500">Já retirado no mês: {mostrarSaldo(retiradasLucro)}. O valor negativo do resultado não gera transferência automática.</p>
+        </div>
+        <details className="rounded-xl border border-slate-800 bg-slate-950/40 p-4">
+          <summary className="cursor-pointer text-xs font-bold text-white">A Receber por local / cliente</summary>
+          <div className="mt-3 space-y-2">
+            {Object.entries(fabrica.devedores.reduce((grupos, devedor) => {
+              const chave = devedor.local || devedor.cliente || 'Sem local informado';
+              grupos[chave] = [...(grupos[chave] || []), devedor];
+              return grupos;
+            }, {})).map(([grupo, devedores]) => (
+              <div key={grupo} className="rounded-lg bg-slate-900/70 p-3">
+                <div className="flex justify-between gap-2 text-xs font-semibold text-slate-200"><span>{grupo}</span><span>{mostrarSaldo(devedores.reduce((total, item) => total + (Number(item.valor) || 0), 0))}</span></div>
+                <div className="mt-2 space-y-1 text-[11px] text-slate-400">
+                  {devedores.map((devedor) => <p key={devedor.id}>{devedor.produto || 'Venda'} • {devedor.quantidade || 1} un. • {devedor.data ? dataFabricaISO(devedor.data) : 'data não informada'}</p>)}
+                </div>
+              </div>
+            ))}
+            {fabrica.devedores.length === 0 && <p className="text-xs text-slate-500">Nenhum valor a receber encontrado.</p>}
+          </div>
+        </details>
       </section>
 
       <div className="space-y-4">
