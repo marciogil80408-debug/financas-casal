@@ -672,7 +672,7 @@ export default function InvestirTab({ data = {}, actions = {} }) {
             <div className="w-36 h-36 shrink-0">
               <ResponsiveContainer width="100%" height="100%">
                 <PieChart>
-                  <Pie data={alocacaoData} dataKey="value" innerRadius={38} outerRadius={60} paddingAngle={3}>
+                  <Pie data={alocacaoData} dataKey="value" innerRadius={38} outerRadius={60} paddingAngle={3} isAnimationActive={false}>
                     {alocacaoData.map((item, index) => (
                       <Cell key={index} fill={item.color} />
                     ))}
