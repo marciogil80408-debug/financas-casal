@@ -15,6 +15,7 @@ export default function DoceriaTab({
   onSalvarReceita,
   onExcluirReceita,
   onRegistrarVenda,
+  ocultarSaldos = true,
 }) {
   const [mesSelecionado, setMesSelecionado] = useState(mesAtualISO);
   const [valorRetirada, setValorRetirada] = useState('');
@@ -38,6 +39,7 @@ export default function DoceriaTab({
   const lucroLiquido = faturamento - custos;
   const margem = faturamento > 0 ? (lucroLiquido / faturamento) * 100 : 0;
   const saldoDoceria = Number(dados.doceriaSaldo) || 0;
+  const mostrarSaldo = (valor) => (ocultarSaldos ? 'R$ •••••' : formatBRL(valor));
   const retiradaNumerica = Number(valorRetirada);
   const custoTotal = Math.max(0, Number(custoIngredientes) || 0) +
     Math.max(0, Number(custoEmbalagens) || 0) + Math.max(0, Number(custosFixos) || 0);
@@ -95,11 +97,11 @@ export default function DoceriaTab({
   };
 
   return (
-    <div className="grid grid-cols-1 gap-6 lg:grid-cols-3">
+    <div className="grid w-full grid-cols-1 gap-6 lg:grid-cols-2">
       <div className="space-y-4">
         <div className="rounded-2xl border border-slate-800 bg-slate-900/80 p-6">
           <p className="text-xs font-medium text-amber-400">Cofrinho PicPay • 110% CDI</p>
-          <p className="mt-1 text-3xl font-bold text-white">{formatBRL(saldoDoceria)}</p>
+          <p className="mt-1 text-3xl font-bold text-white">{mostrarSaldo(saldoDoceria)}</p>
           <div className="mt-4 h-2.5 w-full overflow-hidden rounded-full bg-slate-800">
             <div
               className="h-full bg-gradient-to-r from-emerald-500 to-amber-400"
@@ -107,7 +109,7 @@ export default function DoceriaTab({
             />
           </div>
           <div className="mt-2 flex justify-between text-xs text-slate-400">
-            <span>Livre: {formatBRL(dados.doceriaTeto - saldoDoceria)}</span>
+            <span>Livre: {mostrarSaldo(dados.doceriaTeto - saldoDoceria)}</span>
             <span>Teto: {formatBRL(dados.doceriaTeto)}</span>
           </div>
         </div>
@@ -115,7 +117,7 @@ export default function DoceriaTab({
         <div className="flex items-center justify-between rounded-2xl border border-slate-800 bg-slate-900/80 p-5">
           <div>
             <p className="text-xs text-slate-400">Fundo Obra / Casa</p>
-            <p className="mt-0.5 text-xl font-bold text-white">{formatBRL(dados.fundoObra)}</p>
+            <p className="mt-0.5 text-xl font-bold text-white">{mostrarSaldo(dados.fundoObra)}</p>
           </div>
           <span className="rounded-full bg-emerald-500/15 px-2.5 py-1 text-xs text-emerald-400">Protegido</span>
         </div>
@@ -141,7 +143,7 @@ export default function DoceriaTab({
                 onClick={() => escolherPercentual(percentual)}
                 className="flex-1 cursor-pointer rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-xs font-semibold text-slate-300 transition hover:border-emerald-500/50 hover:text-emerald-300"
               >
-                {percentual}% ({formatBRL(saldoDoceria * percentual / 100)})
+                {percentual}% ({mostrarSaldo(saldoDoceria * percentual / 100)})
               </button>
             ))}
           </div>
@@ -307,7 +309,7 @@ export default function DoceriaTab({
         </details>
       </div>
 
-      <div className="space-y-6 lg:col-span-2">
+      <div className="space-y-6">
         <section className="space-y-4 rounded-2xl border border-slate-800 bg-slate-900/80 p-5 sm:p-6">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div>
@@ -329,16 +331,16 @@ export default function DoceriaTab({
           <div className="grid grid-cols-2 gap-3 xl:grid-cols-4">
             <div className="rounded-xl border border-emerald-500/20 bg-emerald-500/5 p-3.5">
               <p className="text-[10px] uppercase tracking-wide text-slate-400">Faturamento (Entradas)</p>
-              <p className="mt-1 text-base font-bold text-emerald-300">{formatBRL(faturamento)}</p>
+              <p className="mt-1 text-base font-bold text-emerald-300">{mostrarSaldo(faturamento)}</p>
             </div>
             <div className="rounded-xl border border-rose-500/20 bg-rose-500/5 p-3.5">
               <p className="text-[10px] uppercase tracking-wide text-slate-400">Custos/Insumos (Saídas)</p>
-              <p className="mt-1 text-base font-bold text-rose-300">{formatBRL(custos)}</p>
+              <p className="mt-1 text-base font-bold text-rose-300">{mostrarSaldo(custos)}</p>
             </div>
             <div className="rounded-xl border border-sky-500/20 bg-sky-500/5 p-3.5">
               <p className="text-[10px] uppercase tracking-wide text-slate-400">Lucro Líquido (R$)</p>
               <p className={`mt-1 text-base font-bold ${lucroLiquido >= 0 ? 'text-sky-300' : 'text-rose-300'}`}>
-                {formatBRL(lucroLiquido)}
+                {mostrarSaldo(lucroLiquido)}
               </p>
             </div>
             <div className="rounded-xl border border-amber-500/20 bg-amber-500/5 p-3.5">

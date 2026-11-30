@@ -1,7 +1,7 @@
 import { useState, useEffect, useMemo, useRef } from 'react';
 import {
   Home, CreditCard, Store, TrendingUp, Sparkles, Plus, Download, X, CheckCircle2,
-  Cloud, LogOut, LoaderCircle
+  Cloud, LogOut, LoaderCircle, Eye, EyeOff
 } from 'lucide-react';
 import { doc, onSnapshot, setDoc } from 'firebase/firestore';
 import {
@@ -61,7 +61,7 @@ const INITIAL_DATA = {
   tesouroSaldo: 0,
   exteriorSaldo: 0,
   criptoSaldo: 0,
-  aporteMensalBase: 2123.5,
+  aporteMensalBase: 2000,
   metasAlocacao: { tesouro: 60, fiis: 25, acoes: 15, exterior: 0, cripto: 0 },
   metasAlocacaoCustomizadas: false,
   metasAlocacaoClasses: null,
@@ -457,6 +457,7 @@ export default function App() {
   const [uidDadosCarregados, setUidDadosCarregados] = useState(null);
   const [firebaseConectado, setFirebaseConectado] = useState(false);
   const [salvandoNuvem, setSalvandoNuvem] = useState(false);
+  const [ocultarSaldos, setOcultarSaldos] = useState(true);
   const [dados, setDados] = useState(INITIAL_DATA);
   const [ativos, setAtivos] = useState(INITIAL_ATIVOS);
   const [aporteDoDia, setAporteDoDia] = useState(null);
@@ -1470,6 +1471,13 @@ export default function App() {
           contas: { ...contas, picpayJoelia110: { ...contas.picpayJoelia110, saldo } },
         };
       }
+      if (campo === 'picpayJMDocinhos') {
+        return {
+          ...prev,
+          doceriaSaldo: saldo,
+          contas: { ...contas, picpayJMDocinhos: { ...contas.picpayJMDocinhos, saldo } },
+        };
+      }
       return prev;
     });
   };
@@ -1696,8 +1704,8 @@ export default function App() {
             <p className="text-[11px] text-slate-400 uppercase tracking-wider">Patrimônio Pessoal</p>
             <Cloud className={`w-3.5 h-3.5 ${firebaseConectado ? 'text-emerald-400' : 'text-amber-400'}`} />
           </div>
-          <p className="text-lg font-bold text-emerald-400">{formatBRL(patrimonioPessoal)}</p>
-          <p className="text-[11px] text-slate-500">JM Docinhos: {formatBRL(dados.doceriaSaldo)}</p>
+          <p className="text-lg font-bold text-emerald-400">{ocultarSaldos ? 'R$ •••••' : formatBRL(patrimonioPessoal)}</p>
+          <p className="mt-1 border-t border-slate-800 pt-1 text-[11px] text-slate-500">JM Docinhos: {ocultarSaldos ? 'R$ •••••' : formatBRL(dados.doceriaSaldo)}</p>
         </div>
       </aside>
 
@@ -1715,6 +1723,14 @@ export default function App() {
             </div>
           </div>
           <div className="flex items-center gap-2">
+            <button
+              onClick={() => setOcultarSaldos((atual) => !atual)}
+              title={ocultarSaldos ? 'Mostrar saldos' : 'Ocultar saldos'}
+              aria-label={ocultarSaldos ? 'Mostrar saldos' : 'Ocultar saldos'}
+              className="rounded-lg p-2 text-slate-400 transition hover:bg-slate-800 hover:text-white"
+            >
+              {ocultarSaldos ? <Eye className="h-4 w-4" /> : <EyeOff className="h-4 w-4" />}
+            </button>
             <span className={`text-[11px] px-2.5 py-1 rounded-full border font-medium ${
               salvandoNuvem
                 ? 'bg-amber-500/10 text-amber-300 border-amber-500/30'
@@ -1754,6 +1770,14 @@ export default function App() {
             </p>
           </div>
           <div className="flex items-center gap-3">
+            <button
+              onClick={() => setOcultarSaldos((atual) => !atual)}
+              title={ocultarSaldos ? 'Mostrar saldos' : 'Ocultar saldos'}
+              aria-label={ocultarSaldos ? 'Mostrar saldos' : 'Ocultar saldos'}
+              className="rounded-xl border border-slate-700 p-2 text-slate-300 transition hover:border-emerald-500/50 hover:text-white"
+            >
+              {ocultarSaldos ? <Eye className="h-4 w-4" /> : <EyeOff className="h-4 w-4" />}
+            </button>
             <span className={`order-3 text-xs px-3 py-2 rounded-xl border font-medium ${
               salvandoNuvem
                 ? 'bg-amber-500/10 text-amber-300 border-amber-500/30'
@@ -1804,6 +1828,8 @@ export default function App() {
               onAbrirAba={setAba}
               onAtualizarSaldoConta={atualizarSaldoConta}
               onAtualizarRegraPicPay121={atualizarRegraPicPay121}
+              onSalvarAportePadrao={salvarAportePadrao}
+              ocultarSaldos={ocultarSaldos}
             />
           )}
 
@@ -1832,6 +1858,7 @@ export default function App() {
               onSalvarReceita={salvarReceitaDoceria}
               onExcluirReceita={excluirReceitaDoceria}
               onRegistrarVenda={registrarVendaPrecificada}
+              ocultarSaldos={ocultarSaldos}
             />
           )}
 
