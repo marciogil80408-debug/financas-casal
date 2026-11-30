@@ -111,6 +111,11 @@ export default function InvestirTab({ data, actions }) {
     modoLivreInvestimentos,
     exteriorSaldo,
     criptoSaldo,
+    criptoValorMercado,
+    criptos = [],
+    extratoRendas = [],
+    ocultarSaldos = true,
+    modoOportunidadeExtrema = false,
     selicAtual,
     ipca12m,
     fiisValorMercado,
@@ -136,6 +141,12 @@ export default function InvestirTab({ data, actions }) {
     onAtualizarSaldoPilar,
     onAtualizarTaxaEconomica,
     onAtualizarModoLivre,
+    onAtualizarModoOportunidadeExtrema,
+    onSincronizarMetasNivel,
+    onSalvarCriptos,
+    onAtualizarCotacoesCripto,
+    onAdicionarExtratoRenda,
+    onRemoverExtratoRenda,
   } = actions;
   const [aporteDiaInput, setAporteDiaInput] = useState(String(rebalanceamento.aporteMensal));
   const [modoRebalanceamento, setModoRebalanceamento] = useState('equilibrar');
@@ -152,6 +163,47 @@ export default function InvestirTab({ data, actions }) {
     rebalanceamento.melhoresOportunidades.fiis[0]?.ticker,
     rebalanceamento.melhoresOportunidades.acoes[0]?.ticker,
   ].filter(Boolean)));
+  const [cotacaoAtualizadaEm, setCotacaoAtualizadaEm] = useState(() => {
+    try { return localStorage.getItem('financas_casal_cripto_sync') || ''; } catch { return ''; }
+  });
+  const [carregandoCripto, setCarregandoCripto] = useState(false);
+  const [criptoEditando, setCriptoEditando] = useState(null);
+  const [novoCripto, setNovoCripto] = useState({ ticker: '', nome: '', quantidade: '', precoMedio: '', totalInvestido: '', precoAtual: '' });
+  const [extratoFiltro, setExtratoFiltro] = useState('todos');
+  const [graficoModo, setGraficoModo] = useState('dia');
+  const [lancamento, setLancamento] = useState({ tipo: 'aporte', origem: 'FIIs', valor: '', observacao: '' });
+  const mostrarValor = (valor) => ocultarSaldos ? 'R$ •••••' : formatBRL(valor);
+  const valorCripto = (cripto) => (Number(cripto.quantidade) || 0) * (Number(cripto.precoAtual) || 0);
+  const totalCriptoInvestido = criptos.reduce((total, cripto) => total + (Number(cripto.totalInvestido) || 0), 0);
+  const lucroCripto = (criptoValorMercado ?? criptos.reduce((total, cripto) => total + valorCripto(cripto), 0)) - totalCriptoInvestido;
+  const lucroCriptoPercentual = totalCriptoInvestido > 0 ? lucroCripto / totalCriptoInvestido * 100 : 0;
+  const atualizarCotacoesCripto = async () => {
+    setCarregandoCripto(true);
+    try {
+      const resposta = await fetch('https://api.coingecko.com/api/v3/simple/price?ids=bitcoin,ethereum,solana,ripple&vs_currencies=brl');
+      if (!resposta.ok) throw new Error('cotacao');
+      const json = await resposta.json();
+      const agora = new Date().toISOString();
+      onAtualizarCotacoesCripto(json);
+      setCotacaoAtualizadaEm(agora);
+      try { localStorage.setItem('financas_casal_cripto_cache', JSON.stringify({ json, agora })); localStorage.setItem('financas_casal_cripto_sync', agora); } catch { /* cache opcional */ }
+    } catch {
+      try {
+        const cache = JSON.parse(localStorage.getItem('financas_casal_cripto_cache') || 'null');
+        if (cache?.json) onAtualizarCotacoesCripto(cache.json);
+      } catch { /* fallback silencioso para o precoAtual salvo */ }
+    } finally { setCarregandoCripto(false); }
+  };
+  useEffect(() => {
+    let ultima = 0;
+    try {
+      ultima = new Date(localStorage.getItem('financas_casal_cripto_sync') || 0).getTime();
+      const cache = JSON.parse(localStorage.getItem('financas_casal_cripto_cache') || 'null');
+      if (cache?.json && ultima && Date.now() - ultima <= 5 * 60 * 1000) onAtualizarCotacoesCripto(cache.json);
+      else atualizarCotacoesCripto();
+    } catch { atualizarCotacoesCripto(); }
+  }, []);
+  useEffect(() => setMetasDraft(rebalanceamento.metas), [rebalanceamento.metas]);
   useEffect(() => setSelicInput(String(selicAtual)), [selicAtual]);
   useEffect(() => setIpcaInput(String(ipca12m)), [ipca12m]);
   const forcaDosJuros = simulacao.patrimonioFinal > 0
@@ -326,6 +378,25 @@ export default function InvestirTab({ data, actions }) {
     });
     setMensagemRegistro('Compras registradas. O troco e as classes sem ativo selecionado foram somados ao Tesouro.');
   };
+  const saldoCofrinhosRendimento = (Number(dados.contas?.picpayMarcio121?.saldo) || 0) * 1.21 +
+    (Number(dados.contas?.nubankMarcio?.saldo) || 0) + (Number(dados.contas?.nubankJoelia?.saldo) || 0) +
+    (Number(dados.contas?.mercadoPago?.saldo) || 0);
+  const rendimentoDiarioEstimado = saldoCofrinhosRendimento * (Number(selicAtual) || 0) / 100 / 252;
+  const extratoFiltrado = extratoRendas.filter((item) => extratoFiltro === 'todos' || (extratoFiltro === 'aportes' ? item.tipo === 'aporte' : ['rendimento', 'dividendo'].includes(item.tipo)));
+  const graficoEvolucao = useMemo(() => {
+    const dias = graficoModo === 'dia' ? 30 : 12;
+    const hoje = new Date();
+    return Array.from({ length: dias }, (_, indice) => {
+      const data = new Date(hoje);
+      if (graficoModo === 'dia') data.setDate(hoje.getDate() - (dias - 1 - indice));
+      else data.setMonth(hoje.getMonth() - (dias - 1 - indice));
+      const chave = graficoModo === 'dia' ? data.toISOString().slice(0, 10) : data.toISOString().slice(0, 7);
+      const registros = extratoRendas.filter((item) => String(item.data || '').startsWith(chave));
+      const aportado = extratoRendas.filter((item) => item.tipo === 'aporte' && String(item.data || '') <= `${chave}-31`).reduce((soma, item) => soma + Number(item.valor || 0), 0);
+      const ganhos = extratoRendas.filter((item) => ['rendimento', 'dividendo'].includes(item.tipo) && String(item.data || '') <= `${chave}-31`).reduce((soma, item) => soma + Number(item.valor || 0), 0);
+      return { nome: graficoModo === 'dia' ? chave.slice(5) : chave, aportado, ganhos, patrimonio: Math.max(0, patrimonioPessoal - (extratoRendas.reduce((soma, item) => soma + (item.tipo === 'retirada' ? -item.valor : item.tipo === 'aporte' ? item.valor : 0), 0) - aportado) + ganhos), registros: registros.length };
+    });
+  }, [extratoRendas, graficoModo, patrimonioPessoal]);
   return (
     <>
       <section className="space-y-4 rounded-2xl border border-amber-500/25 bg-slate-900/80 p-5 sm:p-6">
@@ -589,6 +660,10 @@ export default function InvestirTab({ data, actions }) {
               </p>
             </div>
           </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <button type="button" onClick={() => { const novoEstado = !modoOportunidadeExtrema; if (novoEstado && !window.confirm('Liberar temporariamente as classes travadas para aporte excepcional?')) return; onAtualizarModoOportunidadeExtrema(novoEstado); }} className={`rounded-xl border px-3 py-2 text-xs font-bold ${modoOportunidadeExtrema ? 'border-amber-300 bg-amber-400 text-slate-950' : 'border-amber-500/40 bg-amber-500/10 text-amber-200'}`}>⚡ Oportunidade Extrema {modoOportunidadeExtrema ? 'Ativa' : 'Desativada'}</button>
+            <button type="button" onClick={onSincronizarMetasNivel} className="rounded-xl border border-slate-700 px-3 py-2 text-xs font-semibold text-slate-200">Sincronizar Metas com meu Nível</button>
+          </div>
           <div className="rounded-xl border border-emerald-500/25 bg-emerald-500/10 px-4 py-3">
             <label htmlFor="aporte-do-dia" className="text-[10px] uppercase tracking-wide text-emerald-200">
               Aporte do Dia / Mensal
@@ -616,6 +691,7 @@ export default function InvestirTab({ data, actions }) {
             </div>
           </div>
         </div>
+        {modoOportunidadeExtrema && <div className="rounded-xl border border-amber-500/40 bg-amber-500/10 px-4 py-3 text-xs font-semibold text-amber-100">⚡ Modo Oportunidade Extrema Ativo — Classes destravadas para aporte excepcional</div>}
 
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="flex flex-wrap gap-2">
@@ -638,7 +714,7 @@ export default function InvestirTab({ data, actions }) {
             ))}
           </div>
           <div className="flex flex-wrap items-end gap-2">
-            {rebalanceamento.classes.filter((classe) => classe.ativa).map((meta) => (
+            {rebalanceamento.classes.map((meta) => (
               <label key={meta.id} className="text-[10px] text-slate-400">
                 {meta.id === 'tesouro' ? 'Tesouro' : meta.id === 'fiis' ? 'FIIs' : meta.id === 'acoes' ? 'Ações' : meta.id === 'exterior' ? 'Exterior' : 'Cripto'} %
                 <input
@@ -646,12 +722,13 @@ export default function InvestirTab({ data, actions }) {
                   min="0"
                   max="100"
                   step="0.1"
+                  disabled={!meta.ativa}
                   value={metasDraft[meta.id]}
                   onChange={(event) => setMetasDraft((atuais) => ({
                     ...atuais,
                     [meta.id]: event.target.value === '' ? '' : Number(event.target.value),
                   }))}
-                  className="mt-1 block w-20 rounded-lg border border-slate-700 bg-slate-950 px-2 py-1.5 text-sm text-white"
+                  className="mt-1 block w-20 rounded-lg border border-slate-700 bg-slate-950 px-2 py-1.5 text-sm text-white disabled:cursor-not-allowed disabled:opacity-50"
                 />
               </label>
             ))}
@@ -673,7 +750,7 @@ export default function InvestirTab({ data, actions }) {
                 <p className="text-sm font-semibold text-white">{classe.nome}</p>
                 {classe.ativa
                   ? <span className="h-2.5 w-2.5 rounded-full" style={{ backgroundColor: classe.cor }} />
-                  : <span className="flex items-center gap-1 text-[9px] text-slate-500"><Lock className="h-3 w-3" /> Bloqueada</span>}
+                  : <span className="flex items-center gap-1 text-[9px] text-slate-500"><Lock className="h-3 w-3" /> Destrava no Nível {classe.nivelDesbloqueio}</span>}
               </div>
               <div className="mt-3 grid grid-cols-2 gap-2">
                 <div>
@@ -688,7 +765,7 @@ export default function InvestirTab({ data, actions }) {
               <p className="mt-2 text-[11px] text-slate-400">Posição atual: {formatBRL(classe.valorAtual)}</p>
               <div className="mt-3 border-t border-slate-800 pt-3">
                 <p className="text-[10px] uppercase tracking-wide text-slate-500">Direcionar do aporte</p>
-                <p className="mt-0.5 text-lg font-bold text-emerald-300">{formatBRL(classe.aporteSugerido)}</p>
+                <p className="mt-0.5 text-lg font-bold text-emerald-300">{formatBRL(classe.ativa ? classe.aporteSugerido : 0)}</p>
               </div>
             </div>
           ))}
@@ -763,6 +840,28 @@ export default function InvestirTab({ data, actions }) {
           )}
           {mensagemRegistro && <p role="status" className="text-xs text-emerald-300">{mensagemRegistro}</p>}
         </div>
+      </section>
+
+      <section className="space-y-5 rounded-2xl border border-violet-500/25 bg-slate-900/80 p-5 sm:p-6">
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div><h3 className="text-base font-bold text-white">Carteira de Criptomoedas — Banco Inter</h3><p className="mt-1 text-xs text-slate-400">Cotação automática em BRL, com fallback seguro para o último preço salvo.</p></div>
+          <button type="button" onClick={atualizarCotacoesCripto} disabled={carregandoCripto} className="rounded-lg bg-violet-500/20 px-3 py-2 text-xs font-bold text-violet-200 disabled:opacity-50">{carregandoCripto ? 'Atualizando…' : 'Atualizar Cotações'}</button>
+        </div>
+        {cotacaoAtualizadaEm && <p className="text-[10px] text-slate-500">Última atualização: {new Date(cotacaoAtualizadaEm).toLocaleString('pt-BR')}</p>}
+        <div className="grid grid-cols-2 gap-3 sm:grid-cols-4"><div className="rounded-lg bg-slate-950/60 p-3"><p className="text-[10px] text-slate-400">Saldo total</p><p className="font-bold text-white">{mostrarValor(criptoValorMercado)}</p></div><div className="rounded-lg bg-slate-950/60 p-3"><p className="text-[10px] text-slate-400">Lucro/prejuízo</p><p className={`font-bold ${lucroCripto >= 0 ? 'text-emerald-300' : 'text-rose-300'}`}>{mostrarValor(lucroCripto)}</p></div><div className="rounded-lg bg-slate-950/60 p-3"><p className="text-[10px] text-slate-400">Resultado</p><p className="font-bold text-violet-300">{ocultarSaldos ? '•••••' : `${lucroCriptoPercentual.toFixed(2)}%`}</p></div><div className="rounded-lg bg-slate-950/60 p-3"><p className="text-[10px] text-slate-400">Posições</p><p className="font-bold text-white">{criptos.length}</p></div></div>
+        <div className="space-y-2">{criptos.map((cripto) => <div key={cripto.id} className="grid grid-cols-2 gap-2 rounded-xl border border-slate-800 p-3 text-xs sm:grid-cols-6"><span className="font-bold text-white">{cripto.ticker}<small className="ml-1 text-slate-500">{cripto.nome}</small></span><span className="text-slate-400">Qtd: {Number(cripto.quantidade).toFixed(8)}</span><span className="text-slate-400">Cotação: {mostrarValor(cripto.precoAtual)}</span><span className="text-slate-300">Saldo: {mostrarValor(valorCripto(cripto))}</span><span className="text-violet-300">Participação: {ocultarSaldos ? '•••••' : `${criptoValorMercado > 0 ? (valorCripto(cripto) / criptoValorMercado * 100).toFixed(1) : '0.0'}%`}</span><span className="flex gap-2"><button type="button" onClick={() => { setCriptoEditando(cripto); setNovoCripto({ ...cripto, quantidade: String(cripto.quantidade), precoMedio: String(cripto.precoMedio), totalInvestido: String(cripto.totalInvestido), precoAtual: String(cripto.precoAtual) }); }} className="text-emerald-300">Editar</button><button type="button" onClick={() => onSalvarCriptos(criptos.filter((item) => item.id !== cripto.id))} className="text-rose-300">Remover</button></span></div>)}</div>
+        <form className="grid grid-cols-2 gap-2 sm:grid-cols-6" onSubmit={(event) => { event.preventDefault(); const ticker = novoCripto.ticker.trim().toUpperCase(); if (!ticker || !(Number(novoCripto.quantidade) > 0)) return; const item = { ...novoCripto, id: criptoEditando?.id || ticker.toLowerCase(), ticker, nome: novoCripto.nome || ticker, quantidade: Number(novoCripto.quantidade).toFixed(8), precoMedio: Number(novoCripto.precoMedio) || 0, totalInvestido: Number(novoCripto.totalInvestido) || 0, precoAtual: Number(novoCripto.precoAtual) || 0, corretora: 'Banco Inter' }; onSalvarCriptos([...criptos.filter((cripto) => cripto.id !== item.id), item]); setCriptoEditando(null); setNovoCripto({ ticker: '', nome: '', quantidade: '', precoMedio: '', totalInvestido: '', precoAtual: '' }); }}>
+          {['ticker', 'nome', 'quantidade', 'precoMedio', 'totalInvestido', 'precoAtual'].map((campo) => <input key={campo} value={novoCripto[campo]} onChange={(event) => setNovoCripto((atual) => ({ ...atual, [campo]: event.target.value }))} placeholder={campo === 'precoMedio' ? 'PM' : campo === 'totalInvestido' ? 'Investido' : campo === 'precoAtual' ? 'Cotação BRL' : campo} step={campo === 'quantidade' ? '0.00000001' : '0.01'} type={['quantidade', 'precoMedio', 'totalInvestido', 'precoAtual'].includes(campo) ? 'number' : 'text'} className="rounded-lg border border-slate-700 bg-slate-950 px-2 py-2 text-xs text-white" />)}
+          <button type="submit" className="rounded-lg bg-violet-500 px-3 py-2 text-xs font-bold text-slate-950">{criptoEditando ? 'Salvar moeda' : 'Adicionar moeda'}</button>
+        </form>
+      </section>
+
+      <section className="space-y-5 rounded-2xl border border-sky-500/25 bg-slate-900/80 p-5 sm:p-6">
+        <div className="flex flex-wrap items-center justify-between gap-3"><div><h3 className="text-base font-bold text-white">Extrato de Rendas & Evolução Diária</h3><p className="mt-1 text-xs text-slate-400">Rendimento diário estimado: {mostrarValor(rendimentoDiarioEstimado)} • projeção mensal: {mostrarValor(rendimentoDiarioEstimado * 21)}</p></div><div className="flex gap-2"><button type="button" onClick={() => setGraficoModo('dia')} className={`rounded-lg px-2 py-1 text-[10px] ${graficoModo === 'dia' ? 'bg-sky-400 text-slate-950' : 'border border-slate-700 text-slate-300'}`}>Dia a Dia (Últimos 30 dias)</button><button type="button" onClick={() => setGraficoModo('mes')} className={`rounded-lg px-2 py-1 text-[10px] ${graficoModo === 'mes' ? 'bg-sky-400 text-slate-950' : 'border border-slate-700 text-slate-300'}`}>Mês a Mês (Últimos 12 meses)</button></div></div>
+        <div className="h-64 w-full"><ResponsiveContainer width="100%" height="100%"><AreaChart data={graficoEvolucao}><CartesianGrid stroke="#1e293b" strokeDasharray="3 3" /><XAxis dataKey="nome" stroke="#64748b" fontSize={10} /><YAxis stroke="#64748b" fontSize={10} tickFormatter={(valor) => ocultarSaldos ? '•••' : `R$${Math.round(valor / 1000)}k`} /><Tooltip formatter={(valor) => ocultarSaldos ? 'R$ •••••' : formatBRL(valor)} /><Legend /><Area type="monotone" dataKey="aportado" name="Aportado (Do Bolso)" stroke="#EAB308" fill="transparent" isAnimationActive={false} /><Area type="monotone" dataKey="ganhos" name="Rendimentos + Crescimento" stroke="#38BDF8" fill="#38BDF8" fillOpacity={0.15} isAnimationActive={false} /></AreaChart></ResponsiveContainer></div>
+        <form className="grid grid-cols-2 gap-2 sm:grid-cols-5" onSubmit={(event) => { event.preventDefault(); if (onAdicionarExtratoRenda({ ...lancamento, valor: Number(lancamento.valor) })) setLancamento({ ...lancamento, valor: '', observacao: '' }); }}><select value={lancamento.tipo} onChange={(event) => setLancamento((atual) => ({ ...atual, tipo: event.target.value }))} className="rounded-lg border border-slate-700 bg-slate-950 px-2 py-2 text-xs text-white"><option value="aporte">Aporte</option><option value="dividendo">Dividendo</option><option value="rendimento">Rendimento</option></select><input value={lancamento.origem} onChange={(event) => setLancamento((atual) => ({ ...atual, origem: event.target.value }))} placeholder="Origem" className="rounded-lg border border-slate-700 bg-slate-950 px-2 py-2 text-xs text-white" /><input type="number" min="0.01" step="0.01" value={lancamento.valor} onChange={(event) => setLancamento((atual) => ({ ...atual, valor: event.target.value }))} placeholder="Valor R$" className="rounded-lg border border-slate-700 bg-slate-950 px-2 py-2 text-xs text-white" /><input value={lancamento.observacao} onChange={(event) => setLancamento((atual) => ({ ...atual, observacao: event.target.value }))} placeholder="Observação" className="rounded-lg border border-slate-700 bg-slate-950 px-2 py-2 text-xs text-white" /><button type="submit" className="rounded-lg bg-sky-400 px-3 py-2 text-xs font-bold text-slate-950">+ Lançar</button></form>
+        <div className="flex gap-2"><select value={extratoFiltro} onChange={(event) => setExtratoFiltro(event.target.value)} className="rounded-lg border border-slate-700 bg-slate-950 px-2 py-2 text-xs text-white"><option value="todos">Todos</option><option value="aportes">Aportes</option><option value="ganhos">Rendimentos & Dividendos</option></select></div>
+        <div className="space-y-2">{extratoFiltrado.slice(0, 20).map((item) => <div key={item.id} className="flex items-center justify-between gap-3 rounded-lg border border-slate-800 px-3 py-2 text-xs"><span className="text-slate-300">{item.data} • {item.tipo} • {item.origem}</span><span className="flex items-center gap-2 font-bold text-emerald-300">{mostrarValor(item.valor)}<button type="button" onClick={() => onRemoverExtratoRenda(item.id)} className="text-rose-300">Excluir</button></span></div>)}</div>
       </section>
 
       <div className="bg-slate-900/80 border border-slate-800 rounded-2xl p-6">

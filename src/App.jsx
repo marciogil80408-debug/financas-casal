@@ -25,6 +25,18 @@ const COUPLE_DOC_ID = 'marcio_joelia_v2';
 const ALLOWED_EMAILS = ['marciogil80408@gmail.com', 'joeliasoares16@gmail.com'];
 const LOCAL_DATA_KEY = `${COUPLE_DOC_ID}_dados`;
 const LOCAL_ASSETS_KEY = `${COUPLE_DOC_ID}_ativos`;
+const INITIAL_CRIPTOS = [
+  { id: 'solana', ticker: 'SOL', nome: 'Solana', quantidade: 0.03823, precoMedio: 466.13, totalInvestido: 17.82, precoAtual: 404.24, corretora: 'Banco Inter' },
+  { id: 'ethereum', ticker: 'ETH', nome: 'Ethereum', quantidade: 0.00132243, precoMedio: 14934.63, totalInvestido: 19.75, precoAtual: 9385.97, corretora: 'Banco Inter' },
+  { id: 'bitcoin', ticker: 'BTC', nome: 'Bitcoin', quantidade: 0.00002742, precoMedio: 331564.55, totalInvestido: 9.09, precoAtual: 339074.19, corretora: 'Banco Inter' },
+  { id: 'ripple', ticker: 'XRP', nome: 'Ripple', quantidade: 1.062041, precoMedio: 18.55, totalInvestido: 19.70, precoAtual: 5.29, corretora: 'Banco Inter' },
+];
+const METAS_RIQUEZA = {
+  1: { tesouro: 50, fiis: 50, acoes: 0, exterior: 0, cripto: 0 },
+  2: { tesouro: 35, fiis: 35, acoes: 30, exterior: 0, cripto: 0 },
+  3: { tesouro: 25, fiis: 25, acoes: 25, exterior: 25, cripto: 0 },
+  4: { tesouro: 25, fiis: 25, acoes: 25, exterior: 20, cripto: 5 },
+};
 
 const loadLocalState = () => {
   const load = (key, fallback) => {
@@ -66,6 +78,9 @@ const INITIAL_DATA = {
   metasAlocacaoCustomizadas: false,
   metasAlocacaoClasses: null,
   modoLivreInvestimentos: false,
+  modoOportunidadeExtrema: false,
+  criptos: INITIAL_CRIPTOS,
+  extratoRendas: [],
   selicAtual: 13.75,
   ipca12m: 4.8,
   nubankSaldo: 1100,
@@ -234,6 +249,31 @@ const normalizarDados = (dados) => {
   );
   const selicAtual = saldoInvestimentoSeguro(dadosComPadrao.selicAtual, INITIAL_DATA.selicAtual);
   const ipca12m = saldoInvestimentoSeguro(dadosComPadrao.ipca12m, INITIAL_DATA.ipca12m);
+  const criptos = (Array.isArray(dadosComPadrao.criptos) ? dadosComPadrao.criptos : INITIAL_CRIPTOS)
+    .filter((cripto) => cripto && typeof cripto === 'object')
+    .map((cripto, indice) => ({
+      ...cripto,
+      id: String(cripto.id || `cripto-${indice}`),
+      ticker: String(cripto.ticker || '').toUpperCase(),
+      nome: String(cripto.nome || cripto.ticker || 'Cripto'),
+      quantidade: Math.max(0, Number(cripto.quantidade) || 0),
+      precoMedio: Math.max(0, Number(cripto.precoMedio) || 0),
+      totalInvestido: Math.max(0, Number(cripto.totalInvestido) || 0),
+      precoAtual: Math.max(0, Number(cripto.precoAtual) || 0),
+      corretora: String(cripto.corretora || 'Banco Inter'),
+    }));
+  const extratoRendas = (Array.isArray(dadosComPadrao.extratoRendas) ? dadosComPadrao.extratoRendas : [])
+    .filter((item) => item && typeof item === 'object')
+    .map((item, indice) => ({
+      ...item,
+      id: item.id ?? `extrato-${indice}`,
+      data: dataIsoValida(item.data) ? item.data : dataAtualISO(),
+      tipo: ['aporte', 'retirada', 'rendimento', 'dividendo'].includes(item.tipo) ? item.tipo : 'aporte',
+      origem: String(item.origem || 'Carteira'),
+      categoria: String(item.categoria || 'Investimentos'),
+      valor: Math.max(0, Number(item.valor) || 0),
+      observacao: String(item.observacao || ''),
+    }));
 
   return {
     ...dadosComPadrao,
@@ -247,10 +287,13 @@ const normalizarDados = (dados) => {
     ),
     tesouroSaldo: saldoInvestimentoSeguro(dadosComPadrao.tesouroSaldo),
     exteriorSaldo: saldoInvestimentoSeguro(dadosComPadrao.exteriorSaldo),
-    criptoSaldo: saldoInvestimentoSeguro(dadosComPadrao.criptoSaldo),
+    criptoSaldo: criptos.reduce((total, cripto) => total + cripto.quantidade * cripto.precoAtual, 0) || saldoInvestimentoSeguro(dadosComPadrao.criptoSaldo),
     selicAtual,
     ipca12m,
     modoLivreInvestimentos: dadosComPadrao.modoLivreInvestimentos === true,
+    modoOportunidadeExtrema: dadosComPadrao.modoOportunidadeExtrema === true,
+    criptos,
+    extratoRendas,
     contas,
     cartoes: cartoes.map((cartao, indice) => {
       const padrao = INITIAL_DATA.cartoes[indice] || {};
@@ -446,11 +489,11 @@ const CORES_CLASSES_INVESTIMENTO = {
   cripto: '#A78BFA',
 };
 const NOMES_CLASSES_INVESTIMENTO = {
-  tesouro: 'Tesouro Renda+ / IPCA+',
+  tesouro: 'Tesouro / Reserva de Oportunidade',
   fiis: 'FIIs (B3)',
   acoes: 'Ações (B3)',
-  exterior: 'Exterior / Dólar',
-  cripto: 'Criptomoedas',
+  exterior: 'Exterior (ETFs + Stocks)',
+  cripto: 'Criptomoedas (Inter)',
 };
 
 export default function App() {
@@ -914,6 +957,12 @@ export default function App() {
     () => ativos.filter((a) => a.tipo === 'acoes' && a.cotas > 0).reduce((acc, a) => acc + a.cotas * a.preco, 0),
     [ativos]
   );
+  const criptoValorMercado = useMemo(
+    () => (Array.isArray(dados.criptos) ? dados.criptos : []).reduce(
+      (total, cripto) => total + (Number(cripto.quantidade) || 0) * (Number(cripto.precoAtual) || 0), 0
+    ),
+    [dados.criptos]
+  );
 
   const gastoCasaTotal = (Number(dados.cartoes?.[0]?.gasto) || 0) +
     (Number(dados.cartoes?.[1]?.gasto) || 0) +
@@ -922,7 +971,7 @@ export default function App() {
   const saldoNubankMarcio = Number(dados.contas?.nubankMarcio?.saldo) || 0;
   const saldoNubankJoelia = Number(dados.contas?.nubankJoelia?.saldo) || 0;
   const exteriorSaldo = Number(dados.exteriorSaldo) || 0;
-  const criptoSaldo = Number(dados.criptoSaldo) || 0;
+  const criptoSaldo = criptoValorMercado || Number(dados.criptoSaldo) || 0;
   const patrimonioCarteiraLongoPrazo = (Number(dados.tesouroSaldo) || 0) +
     fiisValorMercado + acoesValorMercado + exteriorSaldo + criptoSaldo;
   const patrimonioPessoal = (Number(dados.reservaPicPay) || 0) +
@@ -930,22 +979,17 @@ export default function App() {
   const nivelRiqueza = calcularNivelRiqueza(patrimonioPessoal);
   const modoLivreInvestimentos = dados.modoLivreInvestimentos === true;
   const classesInvestimento = CLASSES_INVESTIMENTO;
+  const modoOportunidadeExtrema = dados.modoOportunidadeExtrema === true;
+  const metasPadraoNivel = METAS_RIQUEZA[Math.min(4, Math.max(1, nivelRiqueza.nivel))] || METAS_RIQUEZA[1];
+  const nivelDesbloqueio = { tesouro: 1, fiis: 1, acoes: 2, exterior: 3, cripto: 4 };
   const classesAtivas = classesInvestimento.filter((classe) => (
-    classe !== 'exterior' && classe !== 'cripto' ||
-    modoLivreInvestimentos ||
-    (classe === 'exterior' && nivelRiqueza.nivel >= 2) ||
-    (classe === 'cripto' && nivelRiqueza.nivel >= 3)
+    modoOportunidadeExtrema || modoLivreInvestimentos || nivelRiqueza.nivel >= nivelDesbloqueio[classe]
   ));
-  const metasPadraoNivel = obterMetasAlocacaoNivel(
-    modoLivreInvestimentos ? Math.max(3, nivelRiqueza.nivel) : nivelRiqueza.nivel
-  );
   const metasSalvas = dados.metasAlocacao || INITIAL_DATA.metasAlocacao;
   const valoresMetaAtivos = classesAtivas.map((classe) => Number(metasSalvas[classe]));
   const classesMetaSalvas = Array.isArray(dados.metasAlocacaoClasses)
     ? dados.metasAlocacaoClasses
-    : !modoLivreInvestimentos && nivelRiqueza.nivel === 1
-      ? ['tesouro', 'fiis', 'acoes']
-      : [];
+    : classesAtivas;
   const assinaturaMetasCorresponde = classesMetaSalvas.length === classesAtivas.length &&
     classesAtivas.every((classe, index) => classesMetaSalvas[index] === classe);
   const metasSalvasValidas = dados.metasAlocacaoCustomizadas === true &&
@@ -1006,14 +1050,14 @@ export default function App() {
               : criptoSaldo,
       cor: CORES_CLASSES_INVESTIMENTO[id],
       ativa: classesAtivas.includes(id),
+      nivelDesbloqueio: nivelDesbloqueio[id],
     }));
     const totalAtual = classes.reduce((total, classe) => total + classe.valorAtual, 0);
     const aporteMensal = Math.max(0, Number(aporteDoDia ?? dados.aporteMensalBase) || 0);
     const totalProjetado = totalAtual + aporteMensal;
-    const deficits = classes.map((classe) => Math.max(
-      0,
-      totalProjetado * classe.metaPercentual / 100 - classe.valorAtual
-    ));
+    const deficits = classes.map((classe) => classe.ativa
+      ? Math.max(0, totalProjetado * classe.metaPercentual / 100 - classe.valorAtual)
+      : 0);
     const somaDeficits = deficits.reduce((total, deficit) => total + deficit, 0);
     const pesos = classes.map((classe, index) => (
       somaDeficits > 0 ? deficits[index] / somaDeficits : classe.metaPercentual / 100
@@ -1196,6 +1240,60 @@ export default function App() {
   const atualizarModoLivreInvestimentos = (ativo) => {
     setDados((prev) => ({ ...prev, modoLivreInvestimentos: ativo === true }));
   };
+
+  const atualizarModoOportunidadeExtrema = (ativo) => {
+    setDados((prev) => ({ ...prev, modoOportunidadeExtrema: ativo === true }));
+  };
+
+  const sincronizarMetasNivel = () => {
+    const metas = METAS_RIQUEZA[Math.min(4, Math.max(1, nivelRiqueza.nivel))] || METAS_RIQUEZA[1];
+    setDados((prev) => ({
+      ...prev,
+      metasAlocacao: { ...metas },
+      metasAlocacaoCustomizadas: false,
+      metasAlocacaoClasses: Object.keys(metas).filter((classe) => nivelRiqueza.nivel >= ({ tesouro: 1, fiis: 1, acoes: 2, exterior: 3, cripto: 4 }[classe])),
+    }));
+  };
+
+  const salvarCriptos = (criptos) => {
+    if (!Array.isArray(criptos)) return false;
+    setDados((prev) => ({ ...prev, criptos }));
+    return true;
+  };
+
+  const atualizarCotacoesCripto = (cotacoes) => {
+    if (!cotacoes || typeof cotacoes !== 'object') return;
+    setDados((prev) => ({
+      ...prev,
+      criptos: (prev.criptos || []).map((cripto) => ({
+        ...cripto,
+        precoAtual: Number(cotacoes[{ bitcoin: 'bitcoin', ethereum: 'ethereum', solana: 'solana', ripple: 'ripple' }[cripto.id]]?.brl) || cripto.precoAtual,
+      })),
+    }));
+  };
+
+  const adicionarExtratoRenda = (registro) => {
+    const valor = Number(registro?.valor);
+    if (!registro || !Number.isFinite(valor) || valor <= 0) return false;
+    setDados((prev) => ({
+      ...prev,
+      extratoRendas: [{
+        id: registro.id ?? `extrato-${Date.now()}`,
+        data: dataIsoValida(registro.data) ? registro.data : dataAtualISO(),
+        tipo: ['aporte', 'retirada', 'rendimento', 'dividendo'].includes(registro.tipo) ? registro.tipo : 'aporte',
+        origem: registro.origem || 'Carteira',
+        categoria: registro.categoria || 'Investimentos',
+        valor,
+        observacao: registro.observacao || '',
+      }, ...(prev.extratoRendas || [])],
+    }));
+    return true;
+  };
+
+  const removerExtratoRenda = (id) => setDados((prev) => ({
+    ...prev,
+    extratoRendas: (prev.extratoRendas || []).filter((item) => item.id !== id),
+  }));
 
   const salvarCartao = (formulario) => {
     const modelo = String(formulario?.modelo || '');
@@ -1830,6 +1928,7 @@ export default function App() {
               onAtualizarSaldoConta={atualizarSaldoConta}
               onAtualizarRegraPicPay121={atualizarRegraPicPay121}
               onSalvarAportePadrao={salvarAportePadrao}
+              onAdicionarExtratoRenda={adicionarExtratoRenda}
               ocultarSaldos={ocultarSaldos}
             />
           )}
@@ -1884,6 +1983,11 @@ export default function App() {
                 modoLivreInvestimentos,
                 exteriorSaldo,
                 criptoSaldo,
+                criptoValorMercado,
+                criptos: dados.criptos,
+                extratoRendas: dados.extratoRendas,
+                ocultarSaldos,
+                modoOportunidadeExtrema,
                 selicAtual: dados.selicAtual,
                 ipca12m: dados.ipca12m,
                 fiisValorMercado,
@@ -1910,6 +2014,12 @@ export default function App() {
                 onAtualizarSaldoPilar: atualizarSaldoPilar,
                 onAtualizarTaxaEconomica: atualizarTaxaEconomica,
                 onAtualizarModoLivre: atualizarModoLivreInvestimentos,
+                onAtualizarModoOportunidadeExtrema: atualizarModoOportunidadeExtrema,
+                onSincronizarMetasNivel: sincronizarMetasNivel,
+                onSalvarCriptos: salvarCriptos,
+                onAtualizarCotacoesCripto: atualizarCotacoesCripto,
+                onAdicionarExtratoRenda: adicionarExtratoRenda,
+                onRemoverExtratoRenda: removerExtratoRenda,
               }}
             />
           )}

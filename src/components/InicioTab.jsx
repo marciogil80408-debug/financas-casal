@@ -20,6 +20,7 @@ export default function InicioTab({
   onAtualizarSaldoConta,
   onAtualizarRegraPicPay121,
   onSalvarAportePadrao,
+  onAdicionarExtratoRenda,
   ocultarSaldos = true,
 }) {
   const contas = dados.contas || {};
@@ -113,9 +114,26 @@ export default function InicioTab({
     const saldos = { picpayMarcio121: saldoPicPay121, picpayJMDocinhos: saldoDoceria, nubankMarcio: saldoNubankMarcio, nubankJoelia: saldoNubankJoelia, mercadoPago: saldoMercadoPago };
     const novoSaldo = direcao === 'adicionar' ? saldos[contaId] + valor : Math.max(0, saldos[contaId] - valor);
     onAtualizarSaldoConta(contaId, novoSaldo);
+    if (contaId !== 'picpayJMDocinhos' && typeof onAdicionarExtratoRenda === 'function') {
+      onAdicionarExtratoRenda({
+        tipo: direcao === 'adicionar' ? 'aporte' : 'retirada',
+        origem: tituloCofrinho(contaId),
+        categoria: 'Cofrinhos pessoais',
+        valor,
+        observacao: `${direcao === 'adicionar' ? 'Aporte em' : 'Retirada de'} ${tituloCofrinho(contaId)}`,
+      });
+    }
     setValorAjuste('');
     setAjusteAberto(null);
   };
+
+  const tituloCofrinho = (id) => ({
+    picpayMarcio121: 'PicPay Márcio',
+    picpayJoelia110: 'PicPay Joélia',
+    nubankMarcio: 'Nubank Márcio',
+    nubankJoelia: 'Nubank Joélia',
+    mercadoPago: 'Mercado Pago',
+  }[id] || id);
 
   const cofrinho = (id, titulo, descricao, saldo, Icone, somenteLeitura = false, extra = null) => (
     <div className="rounded-2xl border border-emerald-500/20 bg-slate-900/80 p-5">
