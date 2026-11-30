@@ -2047,7 +2047,7 @@ export default function App() {
               aria-label={ocultarSaldos ? 'Mostrar saldos' : 'Ocultar saldos'}
               className="rounded-lg p-2 text-slate-400 transition hover:bg-slate-800 hover:text-white"
             >
-              {ocultarSaldos ? <Eye className="h-4 w-4" /> : <EyeOff className="h-4 w-4" />}
+              {ocultarSaldos ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
             </button>
             <span className={`text-[11px] px-2.5 py-1 rounded-full border font-medium ${
               salvandoNuvem
@@ -2094,7 +2094,7 @@ export default function App() {
               aria-label={ocultarSaldos ? 'Mostrar saldos' : 'Ocultar saldos'}
               className="rounded-xl border border-slate-700 p-2 text-slate-300 transition hover:border-emerald-500/50 hover:text-white"
             >
-              {ocultarSaldos ? <Eye className="h-4 w-4" /> : <EyeOff className="h-4 w-4" />}
+              {ocultarSaldos ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
             </button>
             <span className={`order-3 text-xs px-3 py-2 rounded-xl border font-medium ${
               salvandoNuvem
@@ -2143,6 +2143,10 @@ export default function App() {
               gastoCasaTotal={gastoCasaTotal}
               saldoBancoInter={saldoBancoInter}
               ativosAnalisados={ativosAnalisados}
+              patrimonioPessoal={patrimonioPessoal}
+              resumoCarteiraB3={resumoCarteiraB3}
+              nivelRiqueza={nivelRiqueza}
+              modoOportunidadeExtrema={modoOportunidadeExtrema}
               onAbrirAba={setAba}
               onAtualizarSaldoConta={atualizarSaldoConta}
               onAtualizarRegraPicPay121={atualizarRegraPicPay121}

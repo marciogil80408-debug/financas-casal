@@ -108,6 +108,7 @@ const parcelasRestantes = (compra) => Math.max(
   0,
   Number(compra.totalParcelas) - Number(compra.parcelaAtual) + 1
 );
+const nomeCartao = (c) => c?.apelido || c?.nome || `${c?.modelo || 'Cartão'} • ${c?.titular || ''}`;
 
 export default function CartoesTab({
   dados,
@@ -117,6 +118,7 @@ export default function CartoesTab({
   onSalvarCartao,
   onRemoverCartao,
   onRegistrarCompra,
+  onEditarCompra,
   onRemoverCompra,
   onVirarMes,
   onContarCompraPicPay,
@@ -124,6 +126,7 @@ export default function CartoesTab({
   ocultarSaldos = false,
 }) {
   const [filtroTitular, setFiltroTitular] = useState('todos');
+  const [filtroCentroCusto, setFiltroCentroCusto] = useState('todos');
   const [mesAtual, setMesAtual] = useState(MES_ATUAL_INICIAL);
   const [modalCartaoAberto, setModalCartaoAberto] = useState(false);
   const [cartaoEmEdicao, setCartaoEmEdicao] = useState(null);
@@ -132,6 +135,7 @@ export default function CartoesTab({
   const [formCompra, setFormCompra] = useState(COMPRA_VAZIA);
   const [erroFormulario, setErroFormulario] = useState('');
   const [mensagemAcerto, setMensagemAcerto] = useState('');
+  const [origemAcerto, setOrigemAcerto] = useState('combinar');
   const [cartaoSelecionadoId, setCartaoSelecionadoId] = useState(null);
   const valorMonetario = (valor) => (ocultarSaldos ? 'R$ •••••' : formatBRL(valor));
   useEffect(() => {
@@ -147,7 +151,8 @@ export default function CartoesTab({
   const movimentosLegados = Array.isArray(dados.movimentosCartoes) ? dados.movimentosCartoes : [];
   const mesesProjecao = gerarMesesProjecao(mesAtual);
   const cartoesFiltrados = cartoesAtivos.filter((cartao) => (
-    filtroTitular === 'todos' || cartao.titular === filtroTitular
+    (filtroTitular === 'todos' || cartao.titular === filtroTitular) &&
+    (filtroCentroCusto === 'todos' || compras.some((compra) => compra.cartaoId === cartao.id && compra.centroCusto === filtroCentroCusto))
   ));
 
   const resumoCartao = (cartao) => {
@@ -183,12 +188,12 @@ export default function CartoesTab({
     const comprasPicPay = cartao.modelo === 'PicPay'
       ? registros.filter((compra) => (
           compra.dataISO?.startsWith(`${mesAtual}-`) &&
-        Number(compra.id) > (Number(cartao.picpayContagemZeradaAte) || 0)
+        (Number.isFinite(Number(compra.id)) ? Number(compra.id) > (Number(cartao.picpayContagemZeradaAte) || 0) : true)
       )).length +
         movimentosLegados.filter((movimento) => (
           movimento.cartaoId === cartao.id &&
             movimento.dataISO?.startsWith(`${mesAtual}-`) &&
-          Number(movimento.id) > (Number(cartao.picpayContagemZeradaAte) || 0) &&
+          (Number.isFinite(Number(movimento.id)) ? Number(movimento.id) > (Number(cartao.picpayContagemZeradaAte) || 0) : true) &&
           !registros.some((compra) => compra.id === movimento.id)
         )).length +
           (cartao.picpayContagemManualMes === mesAtual
@@ -258,6 +263,12 @@ export default function CartoesTab({
     setErroFormulario('');
   };
 
+  const editarCompra = (compra, cartao) => {
+    setCartaoParaCompra(cartao);
+    setFormCompra({ ...compra, valorParcela: String(compra.valorParcela ?? ''), parcelaAtual: String(compra.parcelaAtual ?? 1), totalParcelas: String(compra.totalParcelas ?? 1) });
+    setErroFormulario('');
+  };
+
   const registrarCompra = (event) => {
     event.preventDefault();
     const valor = Number(formCompra.valorParcela);
@@ -269,13 +280,15 @@ export default function CartoesTab({
       setErroFormulario('Informe a descrição, o valor e parcelas válidas.');
       return;
     }
-    if (onRegistrarCompra({
+    const payload = {
       ...formCompra,
       cartaoId: cartaoParaCompra.id,
       valorParcela: valor,
       parcelaAtual: atual,
       totalParcelas: total,
-    })) {
+    };
+    const sucesso = payload.id && onEditarCompra ? onEditarCompra(payload) : onRegistrarCompra(payload);
+    if (sucesso) {
       setCartaoParaCompra(null);
       setErroFormulario('');
     } else {
@@ -284,9 +297,11 @@ export default function CartoesTab({
   };
 
   const confirmarAcerto = (cartao, reembolso) => {
+    const totalCaixa = (Number(dados.picpayDiaADiaDoceria) || 0) + (Number(dados.mercadoPagoDoceria) || 0);
+    if (totalCaixa < reembolso) { setMensagemAcerto('Saldo insuficiente no Caixa de Giro Total.'); return; }
     if (!window.confirm(`Deduzir ${valorMonetario(reembolso)} do Cofrinho Doceria e marcar este cartão como acertado?`)) return;
-    if (onFazerAcertoJM(cartao.id, 'picpayDiaADiaDoceria')) {
-      setMensagemAcerto(`Acerto de ${valorMonetario(reembolso)} registrado para ${cartao.nome}.`);
+    if (onFazerAcertoJM(cartao.id, origemAcerto)) {
+      setMensagemAcerto(`Acerto de ${valorMonetario(reembolso)} registrado para ${nomeCartao(cartao)}.`);
     } else {
       setMensagemAcerto('Saldo insuficiente no Cofrinho Doceria para este acerto.');
     }
@@ -326,7 +341,15 @@ export default function CartoesTab({
 
     return (
       <article key={cartao.id} style={{ zIndex: selecionado ? 30 : cartoesFiltrados.length - indice }} className={`relative rounded-2xl border border-slate-800 bg-slate-900/80 p-4 shadow-2xl transition-all duration-300 ${indice > 0 && !selecionado ? '-mt-14' : ''} ${selecionado ? 'ring-1 ring-emerald-400/40' : ''}`}>
-        <button
+                    <button
+                      type="button"
+                      onClick={() => editarCompra(compra, cartao)}
+                      aria-label={`Editar ${compra.descricao}`}
+                      className="cursor-pointer text-slate-500 transition hover:text-emerald-300"
+                    >
+                      <Pencil className="h-3.5 w-3.5" />
+                    </button>
+                    <button
           type="button"
           onClick={() => setCartaoSelecionadoId(selecionado ? null : cartao.id)}
           aria-expanded={selecionado}
@@ -459,14 +482,19 @@ export default function CartoesTab({
               </div>
               <button
                 type="button"
-                disabled={Math.max(Number(dados.picpayDiaADiaDoceria) || 0, Number(dados.mercadoPagoDoceria) || 0) < resumo.reembolsoJM}
+                disabled={(Number(dados.picpayDiaADiaDoceria) || 0) + (Number(dados.mercadoPagoDoceria) || 0) < resumo.reembolsoJM}
                 onClick={() => confirmarAcerto(cartao, resumo.reembolsoJM)}
                 className="flex cursor-pointer items-center gap-1 rounded-lg bg-amber-400 px-2.5 py-2 text-[10px] font-bold text-slate-950 disabled:cursor-not-allowed disabled:opacity-50"
               >
                 <ArrowRightLeft className="h-3.5 w-3.5" /> Fazer Acerto com Cofrinho Doceria
               </button>
+              <select value={origemAcerto} onChange={(event) => setOrigemAcerto(event.target.value)} className="rounded-lg border border-slate-700 bg-slate-950 px-2 py-2 text-[10px] text-slate-300">
+                <option value="combinar">Combinar os 2</option>
+                <option value="picpayDiaADiaDoceria">PicPay Dia a Dia</option>
+                <option value="mercadoPagoDoceria">Mercado Pago Joélia</option>
+              </select>
             </div>
-            {Math.max(Number(dados.picpayDiaADiaDoceria) || 0, Number(dados.mercadoPagoDoceria) || 0) < resumo.reembolsoJM && (
+            {(Number(dados.picpayDiaADiaDoceria) || 0) + (Number(dados.mercadoPagoDoceria) || 0) < resumo.reembolsoJM && (
               <p className="mt-2 text-[10px] text-rose-300">Saldo insuficiente no Cofrinho Doceria.</p>
             )}
           </div>
@@ -574,7 +602,7 @@ export default function CartoesTab({
       </div>
 
       <div className="flex flex-wrap items-center gap-2">
-        <span className="mr-1 text-xs text-slate-400">Titular:</span>
+          <span className="mr-1 text-xs text-slate-400">Titular:</span>
         {[
           { id: 'todos', label: 'Todos' },
           { id: 'Márcio', label: 'Márcio' },
@@ -591,6 +619,12 @@ export default function CartoesTab({
             }`}
           >
             {filtro.label}
+          </button>
+        ))}
+        <span className="ml-3 mr-1 text-xs text-slate-400">Centro de custo:</span>
+        {['todos', ...(centrosCusto || [])].map((centro) => (
+          <button key={centro} type="button" onClick={() => setFiltroCentroCusto(centro)} className={`cursor-pointer rounded-lg px-3 py-1.5 text-xs font-semibold ${filtroCentroCusto === centro ? 'bg-amber-400 text-slate-950' : 'border border-slate-800 bg-slate-900 text-slate-300'}`}>
+            {centro === 'todos' ? 'Todos' : centro}
           </button>
         ))}
       </div>

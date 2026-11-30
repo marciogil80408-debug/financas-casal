@@ -2,12 +2,13 @@ import { useEffect, useState } from 'react';
 import { ArrowRightLeft, Plus, Trash2, Wallet } from 'lucide-react';
 import { collection, onSnapshot } from 'firebase/firestore';
 import { dbFabrica } from '../firebaseFabrica';
-import { formatBRL } from '../utils/simulacao';
+import { arredondarBRL, formatBRL, formatarPercentualBR } from '../utils/simulacao';
 
 const mesAtualISO = () => {
   const hoje = new Date();
   return `${hoje.getFullYear()}-${String(hoje.getMonth() + 1).padStart(2, '0')}`;
 };
+const nomeCartao = (cartao) => cartao?.apelido || cartao?.nome || `${cartao?.modelo || 'Cartão'} • ${cartao?.titular || ''}`;
 
 export default function DoceriaTab({
   dados,
@@ -25,6 +26,7 @@ export default function DoceriaTab({
 }) {
   const [mesSelecionado, setMesSelecionado] = useState(mesAtualISO);
   const [valorRetirada, setValorRetirada] = useState('');
+  const [destinoProLabore, setDestinoProLabore] = useState('nubankMarcio');
   const [produto, setProduto] = useState('');
   const [custoIngredientes, setCustoIngredientes] = useState('');
   const [custoEmbalagens, setCustoEmbalagens] = useState('');
@@ -43,7 +45,8 @@ export default function DoceriaTab({
   const [percentualDivisao, setPercentualDivisao] = useState('50');
 
   useEffect(() => {
-    let leiturasConcluidas = 0;
+    const carregadas = new Set();
+    const erros = new Set();
     let ativo = true;
     const leituras = [
       ['transacoes', 'transacoes'],
@@ -56,8 +59,8 @@ export default function DoceriaTab({
       (snapshot) => {
         if (!ativo) return;
         setFabrica((anterior) => ({ ...anterior, [chave]: snapshot.docs.map((item) => ({ id: item.id, ...item.data() })) }));
-        leiturasConcluidas += 1;
-        if (leiturasConcluidas >= 3) {
+        carregadas.add(chave);
+        if (carregadas.size === 3 && erros.size === 0) {
           setFabricaStatus('conectada');
           setFabricaErro('');
         }
@@ -65,13 +68,13 @@ export default function DoceriaTab({
       (error) => {
         if (!ativo) return;
         console.warn(`Não foi possível ler a coleção ${colecao} da Fábrica JM.`, error);
-        setFabricaStatus('erro');
+        erros.add(chave); setFabricaStatus('erro');
         setFabricaErro('Leitura da Fábrica JM indisponível no momento.');
       }
         );
       } catch (error) {
         console.warn(`Não foi possível assinar a coleção ${colecao} da Fábrica JM.`, error);
-        setFabricaStatus('erro');
+        erros.add(chave); setFabricaStatus('erro');
         setFabricaErro('Leitura da Fábrica JM indisponível no momento.');
         return null;
       }
@@ -94,6 +97,7 @@ export default function DoceriaTab({
   const lucroLiquido = faturamento - custos;
   const margem = faturamento > 0 ? (lucroLiquido / faturamento) * 100 : 0;
   const saldoDoceria = Number(dados.doceriaSaldo) || 0;
+  const tetoDoceria = Number(dados.doceriaTeto) || 50000;
   const mostrarSaldo = (valor) => (ocultarSaldos ? 'R$ •••••' : formatBRL(valor));
   const retiradaNumerica = Number(valorRetirada);
   const custoTotal = Math.max(0, Number(custoIngredientes) || 0) +
@@ -142,8 +146,8 @@ export default function DoceriaTab({
   const dataFabricaISO = (valor) => {
     try {
       if (typeof valor === 'string') return valor.slice(0, 10);
-      if (valor?.toDate) return valor.toDate().toISOString().slice(0, 10);
-      if (valor instanceof Date) return valor.toISOString().slice(0, 10);
+      const data = valor?.toDate ? valor.toDate() : valor instanceof Date ? valor : null;
+      if (data) return `${data.getFullYear()}-${String(data.getMonth() + 1).padStart(2, '0')}-${String(data.getDate()).padStart(2, '0')}`;
     } catch {
       return '';
     }
@@ -155,7 +159,8 @@ export default function DoceriaTab({
       ...conta,
       saldo: Math.max(0, Number(conta.valorTotal || 0) - Number(conta.valorPago || 0)),
     }))
-    .filter((conta) => conta.saldo > 0 && (!ocultarCartoesFabrica || !formaCartao(conta.formaPagamento)));
+    .filter((conta) => conta.saldo > 0 && (!ocultarCartoesFabrica || !formaCartao(conta.formaPagamento)))
+    .sort((a, b) => dataFabricaISO(a.dataVencimento).localeCompare(dataFabricaISO(b.dataVencimento)));
   const totalPendenteFabrica = contasPagarFabrica.reduce((total, conta) => total + conta.saldo, 0);
   const totalGeralPagar = totalDevidoDoceria + totalPendenteFabrica;
   const mesDRE = mesSelecionado;
@@ -173,9 +178,11 @@ export default function DoceriaTab({
     .filter((transacao) => transacao.tipo === 'saida' && String(transacao.descricao || '').startsWith('Retirada de Lucro'))
     .reduce((total, transacao) => total + (Number(transacao.valor) || 0), 0);
   const aReceberRua = fabrica.devedores.reduce((total, devedor) => total + (Number(devedor.valor) || 0), 0);
-  const resultadoLiquido = faturamentoFabrica - despesasFabrica - totalGeralPagar;
+  const resultadoOperacional = faturamentoFabrica - despesasFabrica;
+  const resultadoPosCompromissos = resultadoOperacional - totalGeralPagar;
+  const resultadoLiquido = resultadoOperacional - (mesDRE === mesAtual ? totalGeralPagar : 0);
   const margemBruta = faturamentoFabrica > 0 ? ((faturamentoFabrica - custoFabricacao) / faturamentoFabrica) * 100 : 0;
-  const margemLiquida = faturamentoFabrica > 0 ? (resultadoLiquido / faturamentoFabrica) * 100 : 0;
+  const margemLiquida = faturamentoFabrica > 0 ? (resultadoOperacional / faturamentoFabrica) * 100 : 0;
   const percentualDivisaoNumerico = Math.min(100, Math.max(0, Number(percentualDivisao) || 0));
   const resultadoPositivo = Math.max(0, resultadoLiquido);
   const valorCofrinho110 = resultadoPositivo * percentualDivisaoNumerico / 100;
@@ -184,24 +191,15 @@ export default function DoceriaTab({
 
   const ajustarCaixaGiro = (campo, delta) => {
     const atual = Math.max(0, Number(dados[campo]) || 0);
-    const valor = Number(valoresGiro[campo]);
+    const valor = arredondarBRL(Number(valoresGiro[campo]));
     if (!Number.isFinite(valor) || valor <= 0 || (delta < 0 && valor > atual)) return;
     onAtualizarCaixaGiro?.(campo, atual + (delta * valor));
     setValoresGiro((prev) => ({ ...prev, [campo]: '' }));
   };
 
-  const pagarDividaDoceria = (item) => {
-    const escolha = window.prompt(
-      `Pagar ${mostrarSaldo(item.total)} de ${item.cartao.nome}. Digite 1 para PicPay Dia a Dia ou 2 para Mercado Pago.`
-    );
-    const campo = escolha === '1'
-      ? 'picpayDiaADiaDoceria'
-      : escolha === '2' ? 'mercadoPagoDoceria' : null;
-    if (!campo) return;
-    if (item.total > Number(dados[campo] || 0)) {
-      window.alert('Saldo insuficiente neste cofrinho operacional.');
-      return;
-    }
+  const pagarDividaDoceria = (item, campo) => {
+    const disponivel = campo === 'combinar' ? caixaGiroTotal : Number(dados[campo] || 0);
+    if (item.total > disponivel) return;
     onFazerAcertoJM?.(item.cartao.id, campo);
   };
 
@@ -238,7 +236,7 @@ export default function DoceriaTab({
 
   const confirmarRetirada = (event) => {
     event.preventDefault();
-    if (retiradaNumerica > 0 && retiradaNumerica <= saldoDoceria && onRetirada(retiradaNumerica)) {
+    if (retiradaNumerica > 0 && retiradaNumerica <= saldoDoceria && onRetirada(retiradaNumerica, destinoProLabore)) {
       setValorRetirada('');
     }
   };
@@ -319,7 +317,7 @@ export default function DoceriaTab({
               <details key={cartao.id} className="rounded-xl border border-slate-800 bg-slate-950/60 p-4">
                 <summary className="flex cursor-pointer list-none flex-wrap items-center justify-between gap-3">
                   <div>
-                    <p className="text-sm font-bold text-white">{cartao.nome || cartao.apelido || cartao.modelo}</p>
+                    <p className="text-sm font-bold text-white">{nomeCartao(cartao)}</p>
                     <p className="mt-1 text-[11px] text-slate-400">{cartao.titular || 'Titular não informado'} • {cartao.diaVencimento ? `Venc. dia ${cartao.diaVencimento}` : 'Venc. não informado'}</p>
                   </div>
                   <span className="text-sm font-bold text-amber-300">{mostrarSaldo(total)}</span>
@@ -331,7 +329,12 @@ export default function DoceriaTab({
                       <span className="font-semibold text-white">{mostrarSaldo(compra.valorParcela)}</span>
                     </div>
                   ))}
-                  <button type="button" onClick={() => pagarDividaDoceria({ cartao, total })} className="mt-2 flex items-center gap-1 rounded-lg bg-amber-400 px-3 py-2 text-xs font-bold text-slate-950">
+                   <select defaultValue="combinar" onChange={(event) => pagarDividaDoceria({ cartao, total }, event.target.value)} className="mt-2 rounded-lg border border-slate-700 bg-slate-950 px-2 py-2 text-xs text-slate-200">
+                     <option value="combinar">Combinar os 2</option>
+                     <option value="picpayDiaADiaDoceria">PicPay Dia a Dia</option>
+                     <option value="mercadoPagoDoceria">Mercado Pago Joélia</option>
+                   </select>
+                   <button type="button" onClick={() => pagarDividaDoceria({ cartao, total }, 'combinar')} className="mt-2 flex items-center gap-1 rounded-lg bg-amber-400 px-3 py-2 text-xs font-bold text-slate-950">
                     <ArrowRightLeft className="h-3.5 w-3.5" /> Pagar / Quitar da Doceria
                   </button>
                 </div>
@@ -395,8 +398,9 @@ export default function DoceriaTab({
             ['Despesas Operacionais Pagas', despesasFabrica],
             ['Retiradas de Lucro', retiradasLucro],
             ['Compromissos Pendentes', totalGeralPagar],
-            ['Resultado Líquido do Mês', resultadoLiquido],
-            ['Margem Bruta / Líquida', `${margemBruta.toFixed(1)}% / ${margemLiquida.toFixed(1)}%`],
+            ['Resultado Operacional do Mês', resultadoOperacional],
+            ...(mesDRE === mesAtual ? [['Saldo Pós-Compromissos do Mês', resultadoPosCompromissos]] : []),
+            ['Margem Bruta / Líquida', `${formatarPercentualBR(margemBruta)} / ${formatarPercentualBR(margemLiquida)}`],
           ].map(([rotulo, valor]) => (
             <div key={rotulo} className="rounded-xl border border-slate-800 bg-slate-950/60 p-3">
               <p className="text-[10px] text-slate-500">{rotulo}</p>
@@ -440,12 +444,12 @@ export default function DoceriaTab({
           <div className="mt-4 h-2.5 w-full overflow-hidden rounded-full bg-slate-800">
             <div
               className="h-full bg-gradient-to-r from-emerald-500 to-amber-400"
-              style={{ width: `${Math.min(100, (saldoDoceria / (dados.doceriaTeto || 1)) * 100)}%` }}
+               style={{ width: `${Math.min(100, (saldoDoceria / tetoDoceria) * 100)}%` }}
             />
           </div>
           <div className="mt-2 flex justify-between text-xs text-slate-400">
-            <span>Livre: {mostrarSaldo(dados.doceriaTeto - saldoDoceria)}</span>
-            <span>Teto: {mostrarSaldo(dados.doceriaTeto)}</span>
+             <span>Livre: {mostrarSaldo(Math.max(0, tetoDoceria - saldoDoceria))}</span>
+             <span>Teto: {mostrarSaldo(tetoDoceria)}</span>
           </div>
         </div>
 
@@ -494,6 +498,12 @@ export default function DoceriaTab({
             aria-label="Valor da retirada ou pró-labore"
             className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2.5 text-sm text-white"
           />
+          <select value={destinoProLabore} onChange={(event) => setDestinoProLabore(event.target.value)} className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2.5 text-sm text-white">
+            <option value="nubankMarcio">Nubank Márcio</option>
+            <option value="nubankJoelia">Nubank Joélia</option>
+            <option value="mercadoPago">Mercado Pago</option>
+            <option value="picpayMarcio121">PicPay 121%{Number(dados.contas?.picpayMarcio121?.saldo) >= 10000 ? ' (teto atingido)' : ''}</option>
+          </select>
           <button
             type="submit"
             disabled={!retiradaNumerica || retiradaNumerica > saldoDoceria}
@@ -644,7 +654,9 @@ export default function DoceriaTab({
         </details>
       </div>
 
-      <div className="space-y-6">
+      <details className="space-y-6 rounded-2xl border border-slate-800 bg-slate-950/30 p-4">
+        <summary className="cursor-pointer text-sm font-bold text-white">Lançamentos Manuais / Legado (Extrato Local)</summary>
+        <div className="space-y-6">
         <section className="space-y-4 rounded-2xl border border-slate-800 bg-slate-900/80 p-5 sm:p-6">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div>
@@ -681,7 +693,7 @@ export default function DoceriaTab({
             <div className="rounded-xl border border-amber-500/20 bg-amber-500/5 p-3.5">
               <p className="text-[10px] uppercase tracking-wide text-slate-400">Margem (%)</p>
               <p className={`mt-1 text-base font-bold ${margem >= 0 ? 'text-amber-300' : 'text-rose-300'}`}>
-                {new Intl.NumberFormat('pt-BR', { maximumFractionDigits: 1 }).format(margem)}%
+                {formatarPercentualBR(margem)}
               </p>
             </div>
           </div>
@@ -729,7 +741,8 @@ export default function DoceriaTab({
             </div>
           )}
         </section>
-      </div>
+        </div>
+      </details>
     </div>
   );
 }
