@@ -6,13 +6,17 @@ import {
 } from 'recharts';
 import {
   calcularCDIBrutoEstimado,
-  formatBRL,
+  arredondarBRL,
+  formatarPercentualBR,
+  calcularTaxaDiariaCDI,
+  formatBRL as formatBRLOriginal,
 } from '../utils/simulacao';
 
-const SimulacaoTooltip = ({ active, payload }) => {
+const SimulacaoTooltip = ({ active, payload, mensal = false, ocultarSaldos = true }) => {
   if (!active || !payload?.length) return null;
 
   const { ano, patrimonio, totalAportado, jurosAcumulados } = payload[0].payload;
+  const mostrar = (valor) => ocultarSaldos ? 'R$ •••••' : formatBRLOriginal(valor);
   const itens = [
     { nome: 'Patrimônio Total', valor: patrimonio, cor: 'bg-emerald-400' },
     { nome: 'Total Aportado', valor: totalAportado, cor: 'bg-amber-400' },
@@ -21,7 +25,7 @@ const SimulacaoTooltip = ({ active, payload }) => {
 
   return (
     <div className="min-w-52 rounded-xl border border-slate-700 bg-slate-950/95 p-3 shadow-xl">
-      <p className="mb-2 text-xs font-semibold text-slate-300">Ano {ano}</p>
+      <p className="mb-2 text-xs font-semibold text-slate-300">{mensal ? (ano === 0 ? 'Inicial' : `Mês ${ano}`) : `Ano ${ano}`}</p>
       <div className="space-y-1.5">
         {itens.map((item) => (
           <div key={item.nome} className="flex items-center justify-between gap-4 text-xs">
@@ -29,7 +33,7 @@ const SimulacaoTooltip = ({ active, payload }) => {
               <span className={`h-2 w-2 rounded-full ${item.cor}`} />
               {item.nome}
             </span>
-            <span className="font-semibold text-white">{formatBRL(item.valor)}</span>
+            <span className="font-semibold text-white">{mostrar(item.valor)}</span>
           </div>
         ))}
       </div>
@@ -37,7 +41,7 @@ const SimulacaoTooltip = ({ active, payload }) => {
   );
 };
 
-function SimulacaoChart({ serieAnual, mensal = false }) {
+function SimulacaoChart({ serieAnual, mensal = false, ocultarSaldos = true }) {
   const serieSegura = useMemo(
     () => Array.isArray(serieAnual) ? serieAnual.filter((ponto) => ponto && typeof ponto === 'object') : [],
     [serieAnual]
@@ -73,7 +77,7 @@ function SimulacaoChart({ serieAnual, mensal = false }) {
           tickFormatter={(valor) => `R$${Math.round(valor / 1000)}k`}
           width={52}
         />
-        <Tooltip content={<SimulacaoTooltip />} />
+        <Tooltip content={<SimulacaoTooltip mensal={mensal} ocultarSaldos={ocultarSaldos} />} />
         <Legend
           align="right"
           verticalAlign="top"
@@ -160,7 +164,6 @@ export default function InvestirTab({ data = {}, actions = {} }) {
     dados: dadosBrutos = {},
     patrimonioPessoal: patrimonioBruto = 0,
     nivelRiqueza: nivelBruto = {},
-    modoLivreInvestimentos: modoLivreBruto = false,
     exteriorSaldo: exteriorBruto = 0,
     criptoSaldo: criptoBruto = 0,
     criptoValorMercado: criptoMercadoBruto = 0,
@@ -182,7 +185,6 @@ export default function InvestirTab({ data = {}, actions = {} }) {
     brapiToken = '',
   } = data;
   const dados = dadosBrutos && typeof dadosBrutos === 'object' ? dadosBrutos : {};
-  const modoLivreInvestimentos = modoLivreBruto === true;
   const ocultarSaldos = ocultarBruto !== false;
   const modoOportunidadeExtrema = modoExtremoBruto === true;
   const aporteSimulador = Number.isFinite(Number(aporteBruto)) ? Number(aporteBruto) : 0;
@@ -213,13 +215,13 @@ export default function InvestirTab({ data = {}, actions = {} }) {
     aporteMensal: Number(rebalanceamentoBruto.aporteMensal) || 0,
     metas: rebalanceamentoBruto.metas && typeof rebalanceamentoBruto.metas === 'object' ? { tesouro: Number(rebalanceamentoBruto.metas.tesouro) || 0, fiis: Number(rebalanceamentoBruto.metas.fiis) || 0, acoes: Number(rebalanceamentoBruto.metas.acoes) || 0, exterior: Number(rebalanceamentoBruto.metas.exterior) || 0, cripto: Number(rebalanceamentoBruto.metas.cripto) || 0 } : { tesouro: 50, fiis: 50, acoes: 0, exterior: 0, cripto: 0 },
     classes: Array.isArray(rebalanceamentoBruto.classes) ? rebalanceamentoBruto.classes.filter((item) => item && typeof item === 'object') : classesPadrao,
-    melhoresOportunidades: { fiis: Array.isArray(rebalanceamentoBruto.melhoresOportunidades?.fiis) ? rebalanceamentoBruto.melhoresOportunidades.fiis.filter(Boolean) : [], acoes: Array.isArray(rebalanceamentoBruto.melhoresOportunidades?.acoes) ? rebalanceamentoBruto.melhoresOportunidades.acoes.filter(Boolean) : [] },
-  } : { aporteMensal: 0, metas: { tesouro: 50, fiis: 50, acoes: 0, exterior: 0, cripto: 0 }, classes: classesPadrao, melhoresOportunidades: { fiis: [], acoes: [] } }, [rebalanceamentoBruto]);
+    melhoresOportunidades: { fiis: Array.isArray(rebalanceamentoBruto.melhoresOportunidades?.fiis) ? rebalanceamentoBruto.melhoresOportunidades.fiis.filter(Boolean) : [], acoes: Array.isArray(rebalanceamentoBruto.melhoresOportunidades?.acoes) ? rebalanceamentoBruto.melhoresOportunidades.acoes.filter(Boolean) : [], exterior: Array.isArray(rebalanceamentoBruto.melhoresOportunidades?.exterior) ? rebalanceamentoBruto.melhoresOportunidades.exterior.filter(Boolean) : [] },
+  } : { aporteMensal: 0, metas: { tesouro: 50, fiis: 50, acoes: 0, exterior: 0, cripto: 0 }, classes: classesPadrao, melhoresOportunidades: { fiis: [], acoes: [], exterior: [] } }, [rebalanceamentoBruto]);
   const noop = () => {};
   const {
     onAbrirAporte = noop, setAporteSimulador = noop, setPrazoSimulador = noop, setTipoMeta = noop, setValorMeta = noop,
     onAporteDiaChange = noop, onSalvarAportePadrao = () => false, onSalvarMetasAlocacao = () => false, onRegistrarCompras = noop,
-    onAtualizarSaldoPilar = noop, onAtualizarTaxaEconomica = noop, onAtualizarModoLivre = noop, onAtualizarModoOportunidadeExtrema = noop,
+    onAtualizarSaldoPilar = noop, onAtualizarTaxaEconomica = noop, onAtualizarModoOportunidadeExtrema = noop,
     onSincronizarMetasNivel = noop, onSalvarCriptos = noop, onAtualizarCotacoesCripto = noop, onAdicionarExtratoRenda = () => false,
     onRemoverExtratoRenda = noop,
   } = actions || {};
@@ -255,7 +257,8 @@ export default function InvestirTab({ data = {}, actions = {} }) {
   const [extratoFiltro, setExtratoFiltro] = useState('todos');
   const [graficoModo, setGraficoModo] = useState('dia');
   const [lancamento, setLancamento] = useState({ tipo: 'aporte', origem: 'FIIs', valor: '', observacao: '' });
-  const mostrarValor = (valor) => ocultarSaldos ? 'R$ •••••' : formatBRL(valor);
+  const mostrarValor = (valor) => ocultarSaldos ? 'R$ •••••' : formatBRLOriginal(valor);
+  const formatBRL = mostrarValor;
   const valorCripto = (cripto) => (Number(cripto.quantidade) || 0) * (Number(cripto.precoAtual) || 0);
   const totalCriptoInvestido = criptos.reduce((total, cripto) => total + (Number(cripto.totalInvestido) || 0), 0);
   const lucroCripto = (criptoValorMercado ?? criptos.reduce((total, cripto) => total + valorCripto(cripto), 0)) - totalCriptoInvestido;
@@ -265,7 +268,8 @@ export default function InvestirTab({ data = {}, actions = {} }) {
     cotacaoEmAndamento.current = true;
     setCarregandoCripto(true);
     try {
-      const resposta = await fetch('https://api.coingecko.com/api/v3/simple/price?ids=bitcoin,ethereum,solana,ripple&vs_currencies=brl,usd&include_24hr_change=true');
+      const ids = [...new Set(['BTC', 'ETH', 'SOL', 'XRP', ...criptos.map((cripto) => String(cripto.ticker || '').toUpperCase())].map((ticker) => CRIPTO_IDS[ticker]).filter(Boolean))].join(',');
+      const resposta = await fetch(`https://api.coingecko.com/api/v3/simple/price?ids=${ids}&vs_currencies=brl,usd&include_24hr_change=true`);
       if (!resposta.ok) throw new Error('cotacao');
       const json = await resposta.json();
       const agora = new Date().toISOString();
@@ -305,7 +309,8 @@ export default function InvestirTab({ data = {}, actions = {} }) {
     }
     setCarregandoMercado(true);
     try {
-      const criptoUrl = 'https://api.coingecko.com/api/v3/simple/price?ids=bitcoin,ethereum,solana,ripple&vs_currencies=brl,usd&include_24hr_change=true';
+      const ids = [...new Set(['BTC', 'ETH', 'SOL', 'XRP', ...criptos.map((cripto) => String(cripto.ticker || '').toUpperCase())].map((ticker) => CRIPTO_IDS[ticker]).filter(Boolean))].join(',');
+      const criptoUrl = `https://api.coingecko.com/api/v3/simple/price?ids=${ids}&vs_currencies=brl,usd&include_24hr_change=true`;
       const [dolarResultado, criptoResultado] = await Promise.allSettled([
         fetch('https://economia.awesomeapi.com.br/json/last/USD-BRL'),
         fetch(criptoUrl),
@@ -380,9 +385,7 @@ export default function InvestirTab({ data = {}, actions = {} }) {
     ? simulacao.jurosAcumulados / simulacao.patrimonioFinal
     : 0;
   const limiteAporteSimulador = Math.max(6000, Number(aporteSimulador) || 0);
-  const formatarPercentual = (valor) => (
-    `${new Intl.NumberFormat('pt-BR', { maximumFractionDigits: 1 }).format(valor)}%`
-  );
+  const formatarPercentual = formatarPercentualBR;
   const aporteDiaNumerico = Number(aporteDiaInput.replace(',', '.'));
   const aporteDiaValido = aporteDiaInput.trim() !== '' &&
     Number.isFinite(aporteDiaNumerico) && aporteDiaNumerico >= 0;
@@ -405,44 +408,35 @@ export default function InvestirTab({ data = {}, actions = {} }) {
     }));
   })();
   const classesPorId = Object.fromEntries(classesRebalanceadas.map((classe) => [classe.id, classe]));
-  const comprasSugeridas = ['fiis', 'acoes'].flatMap((classeId) => {
-    const selecionados = rebalanceamento.melhoresOportunidades[classeId]
-      .filter((ativo) => ativosSelecionados.has(ativo.ticker));
-    if (!selecionados.length) return [];
-    const totalCentavos = Math.round((classesPorId[classeId]?.aporteSugerido || 0) * 100);
-    const somaPesos = selecionados.length * (selecionados.length + 1) / 2;
-    const alocacoesCentavos = selecionados.map((_, indice) => (
-      Math.floor(totalCentavos * (selecionados.length - indice) / somaPesos)
-    ));
-    alocacoesCentavos[0] += totalCentavos - alocacoesCentavos.reduce((total, valor) => total + valor, 0);
-    return selecionados.map((ativo, indice) => {
-      const preco = Number(ativo.preco) || 0;
-      const valorAtivo = alocacoesCentavos[indice] / 100;
-      const quantidade = preco > 0 ? Math.floor(valorAtivo / preco) : 0;
-      const subtotal = quantidade * preco;
-      return {
-        id: ativo.ticker,
-        classeId,
-        ativo,
-        preco,
-        quantidade,
-        subtotal,
-        troco: Math.max(0, Number((valorAtivo - subtotal).toFixed(2))),
-      };
+  const classesComCompras = ['fiis', 'acoes', 'exterior'];
+  const comprasSugeridas = classesComCompras.flatMap((classeId) => {
+    const oportunidades = rebalanceamento.melhoresOportunidades[classeId] || [];
+    const ativosExterior = classeId === 'exterior' && !oportunidades.length
+      ? (Array.isArray(data.ativosAnalisados) ? data.ativosAnalisados.filter((ativo) => ativo.tipo === 'exterior') : [])
+      : oportunidades;
+    const selecionados = ativosExterior.filter((ativo) => ativosSelecionados.has(ativo.ticker));
+    const ordem = calcularOrdemEquilibrada(
+      selecionados.map((ativo) => ({ ...ativo, cotas: ativo.cotas ?? ativo.qtdAtual, preco: ativo.preco ?? ativo.precoAtual })),
+      classesPorId[classeId]?.aporteSugerido || 0
+    );
+    const itens = ordem.lista.filter((item) => item.cotasComprar > 0).map((item) => {
+      const ativo = selecionados.find((candidato) => candidato.ticker === item.ticker) || {};
+      const preco = arredondarBRL(item.precoAtual);
+      return { id: `${classeId}-${item.ticker}`, classeId, ativo, preco, quantidade: item.cotasComprar, subtotal: arredondarBRL(item.totalGasto), troco: 0 };
     });
+    if (itens.length) itens[itens.length - 1].troco = arredondarBRL(ordem.trocoRestante);
+    return itens;
   });
-  const valorSemAtivoSelecionado = ['fiis', 'acoes'].reduce((total, classeId) => (
-    total + (!rebalanceamento.melhoresOportunidades[classeId].some(
+  const valorSemAtivoSelecionado = classesComCompras.reduce((total, classeId) => (
+    total + (!(rebalanceamento.melhoresOportunidades[classeId] || []).some(
       (ativo) => ativo.tipo === classeId && ativosSelecionados.has(ativo.ticker)
     ) ? classesPorId[classeId]?.aporteSugerido || 0 : 0)
   ), 0);
-  const trocoCompras = Number(
-    comprasSugeridas.reduce((total, compra) => total + compra.troco, 0).toFixed(2)
-  );
+  const trocoCompras = arredondarBRL(comprasSugeridas.reduce((total, compra) => total + compra.troco, 0));
   const tesouroAlocado = classesPorId.tesouro?.aporteSugerido || 0;
   const exteriorAlocado = classesPorId.exterior?.aporteSugerido || 0;
   const criptoAlocado = classesPorId.cripto?.aporteSugerido || 0;
-  const tesouroParaRegistro = tesouroAlocado + valorSemAtivoSelecionado + trocoCompras;
+  const tesouroParaRegistro = arredondarBRL(tesouroAlocado + valorSemAtivoSelecionado + trocoCompras);
   const valorEconomicoSelic = Number(selicInput.replace(',', '.'));
   const selicValida = selicInput.trim() !== '' && Number.isFinite(valorEconomicoSelic) && valorEconomicoSelic >= 0;
   const valorEconomicoIpca = Number(ipcaInput.replace(',', '.'));
@@ -548,10 +542,16 @@ export default function InvestirTab({ data = {}, actions = {} }) {
     });
     setMensagemRegistro('Compras registradas. O troco e as classes sem ativo selecionado foram somados ao Tesouro.');
   };
-  const saldoCofrinhosRendimento = (Number(dados.contas?.picpayMarcio121?.saldo) || 0) * 1.21 +
-    (Number(dados.contas?.nubankMarcio?.saldo) || 0) + (Number(dados.contas?.nubankJoelia?.saldo) || 0) +
-    (Number(dados.contas?.mercadoPago?.saldo) || 0);
-  const rendimentoDiarioEstimado = saldoCofrinhosRendimento * (Number(selicAtual) || 0) / 100 / 252;
+  const saldoPicpay = Number(dados.contas?.picpayMarcio121?.saldo) || 0;
+  const saldoNubankMarcio = Number(dados.contas?.nubankMarcio?.saldo) || 0;
+  const saldoNubankJoelia = Number(dados.contas?.nubankJoelia?.saldo) || 0;
+  const saldoMercadoPago = Number(dados.contas?.mercadoPago?.saldo) || 0;
+  const regra121CumpridaMes = dados.contas?.picpayMarcio121?.regra121CumpridaMes === true || dados.regra121CumpridaMes === true;
+  const rendimentoDiarioEstimado = saldoPicpay * calcularTaxaDiariaCDI(selicAtual, regra121CumpridaMes ? 121 : 102) +
+    saldoNubankMarcio * calcularTaxaDiariaCDI(selicAtual, 100) +
+    saldoNubankJoelia * calcularTaxaDiariaCDI(selicAtual, 100) +
+    Math.min(saldoMercadoPago, 20000) * calcularTaxaDiariaCDI(selicAtual, 105) +
+    Math.max(0, saldoMercadoPago - 20000) * calcularTaxaDiariaCDI(selicAtual, 100);
   const extratoFiltrado = useMemo(() => extratoRendas.filter((item) => extratoFiltro === 'todos' || (extratoFiltro === 'aportes' ? item.tipo === 'aporte' : ['rendimento', 'dividendo'].includes(item.tipo))), [extratoRendas, extratoFiltro]);
   const graficoEvolucao = useMemo(() => {
     const dias = graficoModo === 'dia' ? 30 : 12;
@@ -560,9 +560,13 @@ export default function InvestirTab({ data = {}, actions = {} }) {
       const data = new Date(hoje);
       if (graficoModo === 'dia') data.setDate(hoje.getDate() - (dias - 1 - indice));
       else data.setMonth(hoje.getMonth() - (dias - 1 - indice));
-      const chave = graficoModo === 'dia' ? data.toISOString().slice(0, 10) : data.toISOString().slice(0, 7);
+      const chave = graficoModo === 'dia'
+        ? `${data.getFullYear()}-${String(data.getMonth() + 1).padStart(2, '0')}-${String(data.getDate()).padStart(2, '0')}`
+        : `${data.getFullYear()}-${String(data.getMonth() + 1).padStart(2, '0')}`;
       const registros = extratoRendas.filter((item) => String(item.data || '').startsWith(chave));
-      const aportado = extratoRendas.filter((item) => item.tipo === 'aporte' && String(item.data || '') <= `${chave}-31`).reduce((soma, item) => soma + Number(item.valor || 0), 0);
+      const aportes = extratoRendas.filter((item) => item.tipo === 'aporte' && String(item.data || '') <= `${chave}-31`).reduce((soma, item) => soma + Number(item.valor || 0), 0);
+      const retiradas = extratoRendas.filter((item) => item.tipo === 'retirada' && String(item.data || '') <= `${chave}-31`).reduce((soma, item) => soma + Number(item.valor || 0), 0);
+      const aportado = arredondarBRL(Math.max(0, aportes - retiradas));
       const ganhos = extratoRendas.filter((item) => ['rendimento', 'dividendo'].includes(item.tipo) && String(item.data || '') <= `${chave}-31`).reduce((soma, item) => soma + Number(item.valor || 0), 0);
       return { nome: graficoModo === 'dia' ? chave.slice(5) : chave, aportado, ganhos, patrimonio: Math.max(0, patrimonioPessoal - (extratoRendas.reduce((soma, item) => soma + (item.tipo === 'retirada' ? -item.valor : item.tipo === 'aporte' ? item.valor : 0), 0) - aportado) + ganhos), registros: registros.length };
     });
@@ -582,23 +586,17 @@ export default function InvestirTab({ data = {}, actions = {} }) {
               <p className="mt-1 text-xs text-slate-400">Marco: {nivelRiqueza.marco}</p>
             </div>
           </div>
-          <label className="flex max-w-sm cursor-pointer items-start gap-2 rounded-xl border border-violet-500/30 bg-violet-500/10 p-3 text-xs text-violet-100">
-            <input
-              type="checkbox"
-              checked={modoLivreInvestimentos}
-              onChange={(event) => onAtualizarModoLivre(event.target.checked)}
-              className="mt-0.5 accent-violet-400"
-            />
+          <div className="flex max-w-sm items-start gap-2 rounded-xl border border-violet-500/30 bg-violet-500/10 p-3 text-xs text-violet-100">
             <span>
               <span className="flex items-center gap-1.5 font-semibold">
-                {modoLivreInvestimentos ? <Unlock className="h-3.5 w-3.5" /> : <Lock className="h-3.5 w-3.5" />}
-                Modo Livre (desbloquear Exterior e Cripto agora)
+                <Sparkles className="h-3.5 w-3.5" />
+                ⚡ Oportunidade Extrema (desbloqueio excepcional)
               </span>
               <span className="mt-1 block text-[10px] text-violet-200/80">
                 Permite testar saldos e aportes simbólicos antes de atingir os marcos.
               </span>
             </span>
-          </label>
+          </div>
         </div>
 
         <div
@@ -621,8 +619,8 @@ export default function InvestirTab({ data = {}, actions = {} }) {
           <span className="font-semibold text-emerald-300">{formatarPercentual(nivelRiqueza.percentualProgresso)} concluído</span>
         </div>
         <p className="text-xs text-slate-400">
-          {modoLivreInvestimentos
-            ? 'Modo Livre: 45% Tesouro · 20% FIIs · 20% Ações · 10% Exterior · 5% Cripto como distribuição inicial de teste.'
+          {modoOportunidadeExtrema
+            ? 'Oportunidade Extrema: desbloqueio excepcional de Exterior e Cripto para testar alocações.'
             : nivelRiqueza.nivel === 1
               ? 'A Cara da Riqueza — Nível 1: 50% Tesouro · 50% FIIs.'
               : nivelRiqueza.nivel === 2
@@ -631,7 +629,7 @@ export default function InvestirTab({ data = {}, actions = {} }) {
                   ? 'A Cara da Riqueza — Nível 3: 25% em cada um dos 4 pilares.'
                   : 'A Cara da Riqueza — Nível 4: 25/25/25/20/5.'}
           {' '}Próximo desbloqueio/marco: {nivelRiqueza.proximoDesbloqueio}.
-          {!modoLivreInvestimentos && nivelRiqueza.nivel < 3 && ' Ative Modo Livre para testar Exterior e Cripto antes dos marcos.'}
+          {!modoOportunidadeExtrema && nivelRiqueza.nivel < 3 && ' Use Oportunidade Extrema para testar Exterior e Cripto antes dos marcos.'}
         </p>
       </section>
 
@@ -692,7 +690,7 @@ export default function InvestirTab({ data = {}, actions = {} }) {
               className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-lg font-bold text-white disabled:cursor-not-allowed disabled:opacity-60"
             />
             <p className="mt-2 text-[10px] text-slate-500">
-              {pilar.ativo ? 'Saldo salvo no Firestore.' : 'Desbloqueia ao atingir o nível correspondente ou ativar Modo Livre.'}
+              {pilar.ativo ? 'Saldo salvo no Firestore.' : 'Desbloqueia ao atingir o nível correspondente ou ativar Oportunidade Extrema.'}
             </p>
           </div>
         ))}
@@ -965,12 +963,13 @@ export default function InvestirTab({ data = {}, actions = {} }) {
           {[
             { id: 'fiis', title: 'Escolher FIIs para o aporte' },
             { id: 'acoes', title: 'Escolher Ações para o aporte' },
+            { id: 'exterior', title: 'Escolher Exterior para o aporte' },
           ].map((grupo) => (
             <div key={grupo.id} className="space-y-2 rounded-xl border border-amber-500/20 bg-amber-500/5 p-3.5">
               <p className="flex items-center gap-2 text-xs font-semibold text-amber-200">
                 <Sparkles className="h-4 w-4 text-amber-400" /> {grupo.title}
               </p>
-              {rebalanceamento.melhoresOportunidades[grupo.id].map((ativo) => (
+              {(rebalanceamento.melhoresOportunidades[grupo.id] || (grupo.id === 'exterior' ? (data.ativosAnalisados || []).filter((ativo) => ativo.tipo === 'exterior') : [])).map((ativo) => (
                 <label key={ativo.ticker} className="flex cursor-pointer items-center justify-between gap-3 rounded-lg bg-slate-950/60 p-2.5">
                   <span className="flex min-w-0 items-center gap-2">
                     <input
@@ -1149,7 +1148,7 @@ export default function InvestirTab({ data = {}, actions = {} }) {
           </div>
 
           <div className="lg:col-span-2 h-72 w-full min-w-0">
-            <SimulacaoChart serieAnual={simulacao.serieAnual} mensal={Number(prazoSimulador) === 1} />
+            <SimulacaoChart serieAnual={simulacao.serieAnual} mensal={Number(prazoSimulador) === 1} ocultarSaldos={ocultarSaldos} />
           </div>
         </div>
 
@@ -1161,7 +1160,7 @@ export default function InvestirTab({ data = {}, actions = {} }) {
             <div><p className="text-[10px] text-slate-400">Patrimônio final</p><p className="font-bold text-emerald-300">{mostrarValor(simulacao.patrimonioFinal)}</p></div>
             <div><p className="text-[10px] text-slate-400">Renda passiva final</p><p className="font-bold text-amber-300">{mostrarValor(simulacao.rendaVitaliciaMensal)}</p></div>
           </div>
-          {Number(prazoSimulador) === 1 && <details className="mt-4"><summary className="cursor-pointer text-xs font-semibold text-slate-300">Ver mês a mês (12 meses)</summary><div className="mt-2 overflow-auto"><table className="w-full text-left text-xs"><thead><tr className="text-slate-500"><th className="p-2">Mês</th><th className="p-2">Aporte do Mês</th><th className="p-2">Rendimento reinvestido</th><th className="p-2">Saldo acumulado</th></tr></thead><tbody>{simulacao.serieAnual.slice(1).map((ponto) => <tr key={ponto.mes} className="border-t border-slate-800 text-slate-300"><td className="p-2">{ponto.mes}</td><td className="p-2">{mostrarValor(simulacao.aporteMensal)}</td><td className="p-2">{mostrarValor(Math.max(0, ponto.jurosAcumulados - (simulacao.serieAnual[ponto.mes - 1]?.jurosAcumulados || 0)))}</td><td className="p-2 font-semibold text-emerald-300">{mostrarValor(ponto.patrimonio)}</td></tr>)}</tbody></table></div></details>}
+          {Number(prazoSimulador) === 1 && <details className="mt-4"><summary className="cursor-pointer text-xs font-semibold text-slate-300">Ver mês a mês (12 meses)</summary><div className="mt-2 overflow-auto"><table className="w-full text-left text-xs"><thead><tr className="text-slate-500"><th className="p-2">Mês</th><th className="p-2">Aporte do Mês</th><th className="p-2">Rendimento reinvestido</th><th className="p-2">Saldo acumulado</th></tr></thead><tbody>{simulacao.serieAnual.slice(1).map((ponto) => { const mes = ponto.mes ?? ponto.ano; const anterior = simulacao.serieAnual[(Number(mes) || 0) - 1]?.jurosAcumulados || 0; return <tr key={mes} className="border-t border-slate-800 text-slate-300"><td className="p-2">{mes}</td><td className="p-2">{mostrarValor(simulacao.aporteMensal)}</td><td className="p-2">{mostrarValor(arredondarBRL(Math.max(0, ponto.jurosAcumulados - anterior)))}</td><td className="p-2 font-semibold text-emerald-300">{mostrarValor(ponto.patrimonio)}</td></tr>; })}</tbody></table></div></details>}
         </div>
 
         <div className="mt-5 grid grid-cols-2 gap-3 sm:grid-cols-3">
