@@ -10,7 +10,7 @@ import {
 import { auth, db, googleProvider } from './firebase';
 import {
   calcularMetaReversa,
-  calcularNivelRiqueza,
+  calcularNivelRiqueza as calcularNivelRiquezaBase,
   calcularSimulacao,
   formatBRL,
   obterMetasAlocacaoNivel,
@@ -18,7 +18,7 @@ import {
 import InicioTab from './components/InicioTab';
 import CartoesTab from './components/CartoesTab';
 import DoceriaTab from './components/DoceriaTab';
-import InvestirTab from './components/InvestirTab';
+import InvestirTab, { calcularOrdemEquilibrada } from './components/InvestirTab';
 import RadarB3Tab from './components/RadarB3Tab';
 
 const COUPLE_DOC_ID = 'marcio_joelia_v2';
@@ -470,6 +470,7 @@ const INITIAL_ATIVOS = [
   { ticker: 'EGIE3', tipo: 'acoes', setor: 'Energia', cotas: 0, pm: 0, preco: 38.90, variacao: -0.40, vp: 0, dyAnual: 7.4, teto: 43.00 },
   { ticker: 'ITSA3', tipo: 'acoes', setor: 'Bancos', cotas: 0, pm: 0, preco: 9.45, variacao: 0.53, vp: 0, dyAnual: 8.9, teto: 10.80 },
   { ticker: 'SAPR3', tipo: 'acoes', setor: 'Saneamento', cotas: 0, pm: 0, preco: 5.80, variacao: 0.18, vp: 0, dyAnual: 7.8, teto: 6.50 },
+  { ticker: 'IVVB11', tipo: 'exterior', setor: 'ETF Exterior', cotas: 0, pm: 0, preco: 300, variacao: 0, vp: 0, dyAnual: 0, teto: 330 },
 ];
 
 const normalizarAtivos = (valor) => (Array.isArray(valor) ? valor : INITIAL_ATIVOS)
@@ -477,7 +478,7 @@ const normalizarAtivos = (valor) => (Array.isArray(valor) ? valor : INITIAL_ATIV
   .map((ativo) => ({
     ...ativo,
     ticker: String(ativo.ticker || ''),
-    tipo: ativo.tipo === 'acoes' ? 'acoes' : 'fiis',
+    tipo: ['fiis', 'acoes', 'exterior'].includes(ativo.tipo) ? ativo.tipo : 'fiis',
     cotas: Math.max(0, Number(ativo.cotas) || 0),
     pm: Math.max(0, Number(ativo.pm) || 0),
     preco: Math.max(0, Number(ativo.preco) || 0),
@@ -505,6 +506,23 @@ const NOMES_CLASSES_INVESTIMENTO = {
   acoes: 'Ações (B3)',
   exterior: 'Exterior (ETFs + Stocks)',
   cripto: 'Criptomoedas (Inter)',
+};
+
+const calcularNivelRiqueza = (valorPatrimonio) => {
+  const patrimonio = Math.max(0, Number(valorPatrimonio) || 0);
+  const nivel = patrimonio >= 35000 ? 4 : patrimonio >= 20000 ? 3 : patrimonio >= 10000 ? 2 : 1;
+  const inicio = [0, 0, 10000, 20000, 35000][nivel];
+  const proximo = [10000, 10000, 20000, 35000, 1000000][nivel];
+  return {
+    ...calcularNivelRiquezaBase(patrimonio),
+    nivel,
+    nome: ['Construção', 'Construção', 'Aceleração', 'Expansão', 'Liberdade'][nivel],
+    marco: `Patrimônio pessoal a partir de ${formatBRL(inicio)}`,
+    proximoDesbloqueio: nivel < 4 ? `Nível ${nivel + 1} em ${formatBRL(proximo)}` : 'Rumo a R$ 1 Milhão',
+    metaProxima: proximo,
+    faltante: Math.max(0, proximo - patrimonio),
+    percentualProgresso: nivel === 4 ? Math.min(100, patrimonio / proximo * 100) : Math.min(100, (patrimonio - inicio) / Math.max(1, proximo - inicio) * 100),
+  };
 };
 
 export default function App() {
@@ -796,7 +814,7 @@ export default function App() {
     const cacheKey = `brapi_cotacoes_v1_${tokenUsar}`;
     try {
       const cache = JSON.parse(localStorage.getItem(cacheKey) || 'null');
-      if (cache && Array.isArray(cache.ativos) && Number.isFinite(Number(cache.timestamp)) && Date.now() - Number(cache.timestamp) < 15 * 60 * 1000) {
+      if (cache && Array.isArray(cache.ativos) && Number.isFinite(Number(cache.timestamp)) && Date.now() - Number(cache.timestamp) < 30 * 60 * 1000) {
         const ativosDoCache = normalizarAtivos(cache.ativos);
         setAtivos((atuais) => JSON.stringify(atuais) === JSON.stringify(ativosDoCache) ? atuais : ativosDoCache);
         setUltimaSync(cache.horario || new Date(Number(cache.timestamp)).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' }));
@@ -810,8 +828,10 @@ export default function App() {
     setCarregandoB3(true);
     setErroB3('');
     try {
-      const listaAtualizada = await Promise.all(
-        ativos.map(async (ativo) => {
+      const listaAtualizada = [];
+      for (const ativo of ativos) {
+        if (listaAtualizada.length > 0) await new Promise((resolve) => window.setTimeout(resolve, 350));
+        const atualizado = await (async () => {
           try {
             const resp = await fetch(
               `https://brapi.dev/api/quote/${ativo.ticker}?token=${encodeURIComponent(tokenUsar)}`
@@ -828,8 +848,9 @@ export default function App() {
           } catch {
             return ativo;
           }
-        })
-      );
+        })();
+        listaAtualizada.push(atualizado);
+      }
       const ativosSeguros = normalizarAtivos(listaAtualizada);
       const horario = new Date().toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
       setAtivos((atuais) => JSON.stringify(atuais) === JSON.stringify(ativosSeguros) ? atuais : ativosSeguros);
@@ -903,6 +924,8 @@ export default function App() {
   }, [ativoSelecionado, qtdCompra, precoCompra]);
 
   // Motor de Análise (Estilo Investidor10)
+  const patrimonioRadar = (Number(dados.reservaPicPay) || 0) + (Number(dados.contas?.nubankMarcio?.saldo) || 0) + (Number(dados.contas?.nubankJoelia?.saldo) || 0) + (Number(dados.tesouroSaldo) || 0) + ativos.reduce((total, ativo) => total + (Number(ativo.cotas) || 0) * (Number(ativo.preco) || 0), 0) + (Number(dados.exteriorSaldo) || 0) + (Number(dados.criptoSaldo) || 0);
+  const metasRadar = METAS_RIQUEZA[Math.min(4, Math.max(1, patrimonioRadar >= 35000 ? 4 : patrimonioRadar >= 20000 ? 3 : patrimonioRadar >= 10000 ? 2 : 1))];
   const ativosAnalisados = useMemo(() => {
     return ativos
       .map((a) => {
@@ -928,7 +951,8 @@ export default function App() {
           veredito = { label: 'AGUARDAR (CARO)', cor: 'bg-rose-500/15 text-rose-400 border-rose-500/30' };
         }
 
-        const valorAporteCategoria = a.tipo === 'fiis' ? dados.aporteMensalBase * 0.25 : dados.aporteMensalBase * 0.15;
+        const percentualClasse = Number(metasRadar?.[a.tipo]) || 0;
+        const valorAporteCategoria = Math.max(0, Number(aporteDoDia ?? dados.aporteMensalBase) || 0) * percentualClasse / 100;
         const cotasComAporte = a.preco > 0 ? Math.floor(valorAporteCategoria / a.preco) : 0;
         const proventoAnualPorCota = (Number(a.preco) || 0) * (Number(a.dyAnual) || 0) / 100;
         const proventoAnualEstimado = Math.max(0, Number(a.cotas) || 0) * proventoAnualPorCota;
@@ -944,11 +968,15 @@ export default function App() {
           valorPosicao: (Number(a.cotas) || 0) * (Number(a.preco) || 0),
           yieldOnCost: a.pm > 0 ? (proventoAnualPorCota / a.pm) * 100 : null,
           dividendoMensalEstimado: proventoAnualEstimado / 12,
+          pesoClasse: (() => {
+            const totalClasse = ativos.filter((item) => item.tipo === a.tipo).reduce((total, item) => total + (Number(item.cotas) || 0) * (Number(item.preco) || 0), 0);
+            return totalClasse > 0 ? ((Number(a.cotas) || 0) * (Number(a.preco) || 0) / totalClasse) * 100 : 0;
+          })(),
           linkInvestidor10: `https://investidor10.com.br/${a.tipo}/${a.ticker.toLowerCase()}/`,
         };
       })
       .sort((x, y) => y.score - x.score);
-  }, [ativos, dados.aporteMensalBase]);
+  }, [ativos, dados.aporteMensalBase, aporteDoDia, metasRadar]);
 
   const ativosFiltrados = ativosAnalisados.filter((a) =>
     filtroRadar === 'todos' ? true : a.tipo === filtroRadar
@@ -1055,6 +1083,28 @@ export default function App() {
       prazoAnos: prazoSimulador,
       taxaReal,
     });
+    if (Number(prazoSimulador) === 1) {
+      const taxaMensal = Math.pow(1 + Math.max(-0.99, Number(taxaReal) || 0) / 100, 1 / 12) - 1;
+      let saldo = patrimonioPessoal;
+      const serieMensal = Array.from({ length: 13 }, (_, mes) => {
+        if (mes > 0) saldo = saldo * (1 + taxaMensal) + aporteSimulador;
+        const totalAportado = patrimonioPessoal + aporteSimulador * mes;
+        return { ano: mes, mes, patrimonio: saldo, totalAportado, jurosAcumulados: saldo - totalAportado };
+      });
+      const final = serieMensal[12];
+      const meta = calcularMetaReversa({ patrimonioInicial: patrimonioPessoal, aporteMensal: aporteSimulador, prazoAnos: 1, taxaReal, tipoMeta, valorMeta });
+      return {
+        ...resultado,
+        prazoAnos: 1,
+        serieAnual: serieMensal,
+        totalAportado: final.totalAportado,
+        jurosAcumulados: final.jurosAcumulados,
+        patrimonioFinal: final.patrimonio,
+        rendaVitaliciaMensal: final.patrimonio * 0.0055,
+        rendaMaisMensal: final.patrimonio * (1.8 / 240),
+        meta,
+      };
+    }
     const meta = calcularMetaReversa({
       patrimonioInicial: resultado.patrimonioInicial,
       aporteMensal: resultado.aporteMensal,
@@ -1227,8 +1277,8 @@ export default function App() {
       Number.isFinite(Number(valor)) && Number(valor) >= 0 ? Number(valor) : 0
     );
     const valorTesouro = valorPlanoSeguro(plano?.tesouro);
-    const exteriorDesbloqueado = modoLivreInvestimentos || nivelRiqueza.nivel >= 2;
-    const criptoDesbloqueado = modoLivreInvestimentos || nivelRiqueza.nivel >= 3;
+    const exteriorDesbloqueado = modoLivreInvestimentos || modoOportunidadeExtrema || nivelRiqueza.nivel >= 3;
+    const criptoDesbloqueado = modoLivreInvestimentos || modoOportunidadeExtrema || nivelRiqueza.nivel >= 4;
     const valorExterior = exteriorDesbloqueado ? valorPlanoSeguro(plano?.exterior) : 0;
     const valorCripto = criptoDesbloqueado ? valorPlanoSeguro(plano?.cripto) : 0;
     if (valorTesouro > 0 || valorExterior > 0 || valorCripto > 0) {
@@ -1259,13 +1309,43 @@ export default function App() {
     }
   };
 
+  const salvarAtivoRadar = (ativo) => {
+    const ticker = String(ativo?.ticker || '').trim().toUpperCase();
+    const tipo = ['fiis', 'acoes', 'exterior'].includes(ativo?.tipo) ? ativo.tipo : 'fiis';
+    const preco = Math.max(0, Number(ativo?.preco ?? ativo?.precoAtual) || 0);
+    if (!ticker || preco <= 0) return false;
+    setAtivos((prev) => {
+      const salvo = { ...ativo, ticker, tipo, setor: String(ativo.setor || 'Outros'), preco, precoAtual: preco, teto: Math.max(0, Number(ativo.teto) || 0), dyAnual: Math.max(0, Number(ativo.dyAnual) || 0), vp: Math.max(0, Number(ativo.vp) || 0), cotas: Math.max(0, Number(ativo.cotas) || 0), pm: Math.max(0, Number(ativo.pm) || 0) };
+      return prev.some((item) => item.ticker === ticker) ? prev.map((item) => item.ticker === ticker ? { ...item, ...salvo } : item) : [...prev, salvo];
+    });
+    return true;
+  };
+
+  const registrarProventoRadar = (registro) => adicionarExtratoRenda({ ...registro, tipo: 'dividendo', categoria: 'Investimentos' });
+
+  const executarComprasRadar = (compras) => {
+    const validas = (Array.isArray(compras) ? compras : []).filter((item) => Number(item.cotasComprar) > 0 && Number(item.precoAtual) > 0);
+    if (!validas.length) return false;
+    setAtivos((prev) => prev.map((ativo) => {
+      const compra = validas.find((item) => item.ticker === ativo.ticker);
+      if (!compra) return ativo;
+      const cotas = Number(compra.cotasComprar) || 0;
+      const novasCotas = (Number(ativo.cotas) || 0) + cotas;
+      const pm = ((Number(ativo.cotas) || 0) * (Number(ativo.pm) || 0) + cotas * Number(compra.precoAtual)) / novasCotas;
+      return { ...ativo, cotas: novasCotas, pm: Number(pm.toFixed(2)) };
+    }));
+    const total = validas.reduce((soma, item) => soma + Number(item.totalGasto || 0), 0);
+    adicionarExtratoRenda({ tipo: 'aporte', origem: 'Radar B3', valor: total, observacao: `Compras: ${validas.map((item) => `${item.ticker} (${item.cotasComprar})`).join(', ')}` });
+    return true;
+  };
+
   const atualizarSaldoPilar = (campo, valor) => {
     const saldo = Number(valor);
     if (!Number.isFinite(saldo) || saldo < 0) return false;
     const classe = campo === 'exteriorSaldo' ? 'exterior' : 'cripto';
     const desbloqueado = modoLivreInvestimentos ||
-      (classe === 'exterior' && nivelRiqueza.nivel >= 2) ||
-      (classe === 'cripto' && nivelRiqueza.nivel >= 3);
+      (classe === 'exterior' && nivelRiqueza.nivel >= 3) ||
+      (classe === 'cripto' && nivelRiqueza.nivel >= 4);
     if (!desbloqueado) return false;
     setDados((prev) => ({ ...prev, [campo]: saldo }));
     return true;
@@ -2083,6 +2163,12 @@ export default function App() {
                 erroB3,
                 filtroRadar,
                 resumoCarteiraB3,
+                ultimaSync,
+                metas: metasNivel,
+                nivelAtual: nivelRiqueza.nivel,
+                modoOportunidadeExtrema,
+                ocultarSaldos,
+                aporteDisponivel: rebalanceamento.aporteMensal,
               }}
               actions={{
                 onAbrirToken: () => { setTokenInput(brapiToken); setModalToken(true); },
@@ -2090,6 +2176,10 @@ export default function App() {
                 onConfigurarToken: () => { setTokenInput(brapiToken); setModalToken(true); },
                 onFiltrar: setFiltroRadar,
                 onComprarAtivo: abrirCompraAtivo,
+                onSalvarAtivo: salvarAtivoRadar,
+                onRegistrarProvento: registrarProventoRadar,
+                onExecutarCompras: executarComprasRadar,
+                calcularOrdemEquilibrada,
               }}
             />
           )}

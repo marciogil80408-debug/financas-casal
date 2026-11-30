@@ -1,202 +1,40 @@
-import { ExternalLink, KeyRound, RefreshCw, ShoppingCart, Sparkles } from 'lucide-react';
+import { useEffect, useMemo, useState } from 'react';
+import { Edit3, ExternalLink, KeyRound, Plus, RefreshCw, Sparkles } from 'lucide-react';
 import { formatBRL } from '../utils/simulacao';
 
-export default function RadarB3Tab({ data, actions }) {
-  const {
-    ativosFiltrados,
-    brapiToken,
-    carregandoB3,
-    erroB3,
-    filtroRadar,
-    resumoCarteiraB3,
-  } = data;
-  const {
-    onAbrirToken,
-    onAtualizarCotacoes,
-    onConfigurarToken,
-    onFiltrar,
-    onComprarAtivo,
-  } = actions;
+const FILTROS = [{ id: 'todos', label: 'Todos os Ativos' }, { id: 'fiis', label: 'FIIs' }, { id: 'acoes', label: 'Ações' }, { id: 'exterior', label: 'Exterior / ETFs' }];
+const VAZIO = { ticker: '', tipo: 'fiis', setor: '', preco: '', teto: '', dyAnual: '', vp: '', cotas: '', pm: '' };
 
-  return (
-    <>
-      <div className="bg-slate-900/80 border border-slate-800 rounded-2xl p-5 flex flex-wrap items-center justify-between gap-4">
-        <div>
-          <h3 className="text-base font-bold text-white flex items-center gap-2">
-            <Sparkles className="w-5 h-5 text-emerald-400" />
-            Radar Inteligente B3 — O que vale a pena comprar hoje
-          </h3>
-          <p className="text-xs text-slate-400 mt-1">
-            Registre suas compras direto no ativo para recalcular automaticamente o Preço Médio (PM) e o Patrimônio Total.
-          </p>
-        </div>
-
-        <div className="flex flex-wrap items-center gap-2">
-          <button
-            onClick={onAbrirToken}
-            className="px-3.5 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-semibold flex items-center gap-1.5 cursor-pointer"
-          >
-            <KeyRound className="w-4 h-4 text-amber-400" />
-            {brapiToken ? 'Token B3 Ativo' : 'Ativar Cotações Ao Vivo (Grátis)'}
-          </button>
-          <button
-            onClick={onAtualizarCotacoes}
-            disabled={carregandoB3}
-            className="px-4 py-2 rounded-xl bg-emerald-500 hover:bg-emerald-400 disabled:opacity-50 text-slate-950 text-xs font-bold flex items-center gap-1.5 cursor-pointer"
-          >
-            <RefreshCw className={`w-4 h-4 ${carregandoB3 ? 'animate-spin' : ''}`} />
-            {carregandoB3 ? 'Buscando B3...' : 'Atualizar Preços'}
-          </button>
-        </div>
-      </div>
-
-      <section className="grid grid-cols-2 gap-3 sm:grid-cols-3 xl:grid-cols-5">
-        <div className="rounded-xl border border-emerald-500/20 bg-emerald-500/5 p-3.5">
-          <p className="text-[10px] uppercase tracking-wide text-slate-400">Patrimônio em B3</p>
-          <p className="mt-1 text-base font-bold text-emerald-300">{formatBRL(resumoCarteiraB3.patrimonioB3)}</p>
-        </div>
-        <div className="rounded-xl border border-slate-700 bg-slate-900/80 p-3.5">
-          <p className="text-[10px] uppercase tracking-wide text-slate-400">Custo Total (PM)</p>
-          <p className="mt-1 text-base font-bold text-white">{formatBRL(resumoCarteiraB3.custoTotalPM)}</p>
-        </div>
-        <div className={`rounded-xl border p-3.5 ${resumoCarteiraB3.resultadoReais >= 0 ? 'border-emerald-500/20 bg-emerald-500/5' : 'border-rose-500/20 bg-rose-500/5'}`}>
-          <p className="text-[10px] uppercase tracking-wide text-slate-400">Resultado</p>
-          <p className={`mt-1 text-base font-bold ${resumoCarteiraB3.resultadoReais >= 0 ? 'text-emerald-300' : 'text-rose-300'}`}>
-            {formatBRL(resumoCarteiraB3.resultadoReais)}
-          </p>
-          <p className="mt-0.5 text-[10px] text-slate-400">
-            {resumoCarteiraB3.resultadoPercent >= 0 ? '+' : ''}
-            {resumoCarteiraB3.resultadoPercent.toFixed(2)}% sobre posições com PM
-          </p>
-        </div>
-        <div className="rounded-xl border border-amber-500/20 bg-amber-500/5 p-3.5">
-          <p className="text-[10px] uppercase tracking-wide text-slate-400">Renda Passiva Estimada/mês</p>
-          <p className="mt-1 text-base font-bold text-amber-300">{formatBRL(resumoCarteiraB3.rendaPassivaMensal)}</p>
-        </div>
-        <div className="rounded-xl border border-sky-500/20 bg-sky-500/5 p-3.5">
-          <p className="text-[10px] uppercase tracking-wide text-slate-400">Estimativa Anual</p>
-          <p className="mt-1 text-base font-bold text-sky-300">{formatBRL(resumoCarteiraB3.rendaPassivaAnual)}</p>
-        </div>
-      </section>
-
-      {erroB3 && (
-        <div className="bg-amber-500/10 border border-amber-500/30 text-amber-300 text-xs rounded-xl px-4 py-3 flex justify-between items-center">
-          <span>{erroB3}</span>
-          <button onClick={onConfigurarToken} className="underline font-bold cursor-pointer">Configurar agora</button>
-        </div>
-      )}
-
-      <div className="flex flex-wrap gap-2">
-        {[
-          { id: 'todos', label: 'Todos os Ativos' },
-          { id: 'fiis', label: 'Fundos Imobiliários (25%)' },
-          { id: 'acoes', label: 'Ações Perenes (15%)' },
-        ].map((filtro) => (
-          <button
-            key={filtro.id}
-            onClick={() => onFiltrar(filtro.id)}
-            className={`px-4 py-2 rounded-xl text-xs font-semibold transition cursor-pointer ${
-              filtroRadar === filtro.id
-                ? 'bg-emerald-500 text-slate-950'
-                : 'bg-slate-900 border border-slate-800 text-slate-300 hover:border-slate-700'
-            }`}
-          >
-            {filtro.label}
-          </button>
-        ))}
-      </div>
-
-      <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
-        {ativosFiltrados.map((ativo) => (
-          <div key={ativo.ticker} className="bg-slate-900/80 border border-slate-800 hover:border-emerald-500/40 rounded-2xl p-5 flex flex-col justify-between gap-4 transition">
-            <div>
-              <div className="flex justify-between items-start">
-                <div>
-                  <div className="flex items-center gap-2">
-                    <span className="text-lg font-bold text-white">{ativo.ticker}</span>
-                    <span className="text-[11px] px-2 py-0.5 rounded-md bg-slate-800 text-slate-300">{ativo.setor}</span>
-                  </div>
-                  <div className="flex items-baseline gap-2 mt-1">
-                    <span className="text-2xl font-bold text-white">{formatBRL(ativo.preco)}</span>
-                    <span className={`text-xs font-semibold ${ativo.variacao >= 0 ? 'text-emerald-400' : 'text-rose-400'}`}>
-                      {ativo.variacao >= 0 ? '+' : ''}{ativo.variacao.toFixed(2)}%
-                    </span>
-                  </div>
-                </div>
-                <span className={`text-[10px] px-2.5 py-1 rounded-full border font-bold ${ativo.veredito.cor}`}>
-                  {ativo.veredito.label}
-                </span>
-              </div>
-
-              <div className="grid grid-cols-2 gap-2 mt-4 text-center sm:grid-cols-4">
-                <div className="bg-slate-950/70 rounded-xl p-2 border border-slate-800/80">
-                  <p className="text-[10px] text-slate-400">{ativo.tipo === 'fiis' ? 'P/VP' : 'Preço Teto'}</p>
-                  <p className="text-xs font-bold text-white mt-0.5">
-                    {ativo.tipo === 'fiis' && ativo.pvp ? ativo.pvp.toFixed(2) : formatBRL(ativo.teto)}
-                  </p>
-                </div>
-                <div className="bg-slate-950/70 rounded-xl p-2 border border-slate-800/80">
-                  <p className="text-[10px] text-slate-400">DY (12m)</p>
-                  <p className="text-xs font-bold text-emerald-400 mt-0.5">{ativo.dyAnual}%</p>
-                </div>
-                <div className="bg-slate-950/70 rounded-xl p-2 border border-slate-800/80">
-                  <p className="text-[10px] text-slate-400">Nota Radar</p>
-                  <p className="text-xs font-bold text-amber-400 mt-0.5">{ativo.score}/100</p>
-                </div>
-                <div className="bg-slate-950/70 rounded-xl p-2 border border-slate-800/80">
-                  <p className="text-[10px] text-slate-400">Margem de Segurança (%)</p>
-                  <p className={`text-xs font-bold mt-0.5 ${ativo.margemSeguranca >= 0 ? 'text-emerald-400' : 'text-amber-300'}`}>
-                    {ativo.margemSeguranca >= 0 ? '+' : ''}{ativo.margemSeguranca.toFixed(1)}%
-                  </p>
-                </div>
-              </div>
-
-              <div className="mt-3 space-y-1 text-xs text-slate-400">
-                {ativo.pm > 0 && (
-                  <p>
-                    Yield on Cost (YoC):{' '}
-                    <span className="font-semibold text-sky-300">{ativo.yieldOnCost.toFixed(2)}%</span>
-                  </p>
-                )}
-                {ativo.cotas > 0 ? (
-                  <>
-                    <p>
-                      Carteira: <span className="text-white font-medium">{ativo.cotas} cotas</span> • PM {formatBRL(ativo.pm)} ({formatBRL(ativo.valorPosicao)})
-                      {ativo.abaixoDoPM && <span className="text-emerald-400 font-semibold"> • Abaixa PM!</span>}
-                    </p>
-                    <p>
-                      Dividendo mensal estimado:{' '}
-                      <span className="font-semibold text-emerald-300">{formatBRL(ativo.dividendoMensalEstimado)}</span>
-                    </p>
-                  </>
-                ) : (
-                  <p>Carteira: <span className="text-slate-500">Sem posição ainda</span></p>
-                )}
-                <p>
-                  Aporte do mês compra: <span className="text-white font-semibold">~{ativo.cotasComAporte} cotas</span>
-                </p>
-              </div>
-            </div>
-
-            <div className="grid grid-cols-2 gap-2">
-              <button
-                onClick={() => onComprarAtivo(ativo)}
-                className="py-2.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 text-xs font-bold flex items-center justify-center gap-1.5 transition cursor-pointer"
-              >
-                <ShoppingCart className="w-3.5 h-3.5" /> + Comprar
-              </button>
-              <a
-                href={ativo.linkInvestidor10}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-100 text-xs font-semibold flex items-center justify-center gap-1.5 transition"
-              >
-                Investidor10 <ExternalLink className="w-3.5 h-3.5" />
-              </a>
-            </div>
-          </div>
-        ))}
-      </div>
-    </>
-  );
+export default function RadarB3Tab({ data = {}, actions = {} }) {
+  const ativos = Array.isArray(data.ativosFiltrados) ? data.ativosFiltrados : [];
+  const metas = data.metas || {};
+  const ocultar = data.ocultarSaldos !== false;
+  const mostrar = (valor) => ocultar ? 'R$ •••••' : formatBRL(valor);
+  const [orcamento, setOrcamento] = useState(String(Number(data.aporteDisponivel) || 0));
+  const [selecionados, setSelecionados] = useState(() => new Set());
+  const [ordem, setOrdem] = useState('melhor');
+  const [form, setForm] = useState(VAZIO);
+  const [editando, setEditando] = useState(null);
+  const [mostrarNovo, setMostrarNovo] = useState(false);
+  useEffect(() => { setOrcamento((atual) => atual === '' || atual === '0' ? String(Number(data.aporteDisponivel) || 0) : atual); }, [data.aporteDisponivel]);
+  const ordenados = useMemo(() => [...ativos].sort((a, b) => ordem === 'dy' ? (b.dyAnual || 0) - (a.dyAnual || 0) : ordem === 'peso' ? (a.pesoClasse || 0) - (b.pesoClasse || 0) : (b.score || 0) - (a.score || 0)), [ativos, ordem]);
+  const escolhidos = useMemo(() => ativos.filter((a) => selecionados.has(a.ticker)), [ativos, selecionados]);
+  const plano = useMemo(() => actions.calcularOrdemEquilibrada?.(escolhidos, Number(orcamento) || 0) || { lista: [], totalInvestido: 0, trocoRestante: Number(orcamento) || 0 }, [actions, escolhidos, orcamento]);
+  const alternar = (ticker) => setSelecionados((atual) => { const proximo = new Set(atual); proximo.has(ticker) ? proximo.delete(ticker) : proximo.add(ticker); return proximo; });
+  const salvarNovo = (event) => { event.preventDefault(); if (actions.onSalvarAtivo(form)) { setForm(VAZIO); setMostrarNovo(false); } };
+  const salvarEdicao = (event) => { event.preventDefault(); actions.onSalvarAtivo(editando); setEditando(null); };
+  const registrarProvento = () => {
+    const valor = Number(window.prompt('Valor do provento recebido (R$):', '0')?.replace(',', '.'));
+    if (Number.isFinite(valor) && valor > 0) actions.onRegistrarProvento({ valor, origem: 'Radar B3', observacao: 'Provento registrado no Radar' });
+  };
+  const bloqueado = (ativo) => !data.modoOportunidadeExtrema && Number(data.nivelAtual) < ({ fiis: 1, acoes: 2, exterior: 3 }[ativo.tipo] || 1);
+  return <>
+    <div className="rounded-2xl border border-slate-800 bg-slate-900/80 p-5"><div className="flex flex-wrap items-center justify-between gap-3"><div><h3 className="flex items-center gap-2 text-base font-bold text-white"><Sparkles className="h-5 w-5 text-emerald-400" />Radar B3 Inteligente</h3><p className="mt-1 text-xs text-slate-400">Cotações, carteira e metas em um só lugar.</p></div><div className="flex flex-wrap gap-2"><button onClick={() => setMostrarNovo((v) => !v)} className="flex items-center gap-1 rounded-xl bg-sky-500 px-3 py-2 text-xs font-bold text-slate-950"><Plus className="h-4 w-4" /> Novo Ativo</button><button onClick={actions.onAbrirToken} className="flex items-center gap-1 rounded-xl bg-slate-800 px-3 py-2 text-xs text-white"><KeyRound className="h-4 w-4 text-amber-400" />{data.brapiToken ? 'Token B3 Ativo' : 'Ativar Cotações'}</button><button onClick={actions.onAtualizarCotacoes} disabled={data.carregandoB3} className="flex items-center gap-1 rounded-xl bg-emerald-500 px-3 py-2 text-xs font-bold text-slate-950 disabled:opacity-50"><RefreshCw className="h-4 w-4" />Atualizar Preços</button></div></div><p className="mt-2 text-[11px] text-slate-500">Cotações: {data.ultimaSync || 'ainda não atualizadas'} {data.ultimaSync && '• cache 30 min'}</p></div>
+    {mostrarNovo && <form onSubmit={salvarNovo} className="mt-4 grid grid-cols-2 gap-2 rounded-2xl border border-sky-500/30 bg-slate-900 p-4 md:grid-cols-4">{['ticker', 'setor', 'preco', 'teto', 'dyAnual'].map((campo) => <input key={campo} required={campo === 'ticker' || campo === 'preco'} placeholder={campo} value={form[campo]} onChange={(e) => setForm({ ...form, [campo]: e.target.value })} className="rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-white" />)}<select value={form.tipo} onChange={(e) => setForm({ ...form, tipo: e.target.value })} className="rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-white"><option value="fiis">FII</option><option value="acoes">Ação</option><option value="exterior">ETF Exterior</option></select><button className="rounded-lg bg-sky-500 px-3 py-2 text-xs font-bold text-slate-950">Salvar ativo</button></form>}
+    <section className="mt-4 rounded-2xl border border-amber-500/30 bg-amber-500/5 p-4"><div className="flex flex-wrap items-center justify-between gap-3"><div><h3 className="font-bold text-white">⚡ Ordem Pronta do Dia (Modo Correria)</h3><p className="text-xs text-slate-400">Menor saldo primeiro; empate prioriza a maior cota.</p></div><div className="flex gap-2"><input type="number" min="0" step="0.01" value={orcamento} onChange={(e) => setOrcamento(e.target.value)} className="w-32 rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-white" /><button onClick={() => actions.onExecutarCompras(plano.lista)} disabled={!plano.lista.some((item) => item.cotasComprar > 0)} className="rounded-lg bg-amber-400 px-3 py-2 text-xs font-bold text-slate-950 disabled:opacity-40">Executar Todas as Compras</button></div></div><div className="mt-3 flex flex-wrap gap-2">{ativos.filter((a) => a.tipo !== 'tesouro').map((a) => <label key={a.ticker} className="flex items-center gap-1 rounded bg-slate-950 px-2 py-1 text-xs text-slate-300"><input type="checkbox" checked={selecionados.has(a.ticker)} onChange={() => alternar(a.ticker)} />{a.ticker}</label>)}</div><div className="mt-3 text-xs text-slate-300">{plano.lista.filter((i) => i.cotasComprar > 0).map((i) => <p key={i.ticker}>{i.ticker}: <b>{i.cotasComprar} cotas</b> • {mostrar(i.totalGasto)}</p>)}<p className="font-bold text-amber-300">Total: {mostrar(plano.totalInvestido)} • Sobra: {mostrar(plano.trocoRestante)}</p></div></section>
+    <section className="mt-4 grid grid-cols-2 gap-3 sm:grid-cols-5">{[['Patrimônio em B3', data.resumoCarteiraB3?.patrimonioB3], ['Custo Total (PM)', data.resumoCarteiraB3?.custoTotalPM], ['Resultado', data.resumoCarteiraB3?.resultadoReais], ['Renda mensal', data.resumoCarteiraB3?.rendaPassivaMensal], ['YoC', data.resumoCarteiraB3?.custoTotalPM ? `${((data.resumoCarteiraB3.rendaPassivaAnual / data.resumoCarteiraB3.custoTotalPM) * 100).toFixed(2)}%` : '0%']].map(([label, value]) => <div key={label} className="rounded-xl border border-slate-800 bg-slate-900/80 p-3"><p className="text-[10px] uppercase text-slate-400">{label}</p><p className="mt-1 text-sm font-bold text-emerald-300">{typeof value === 'string' ? value : mostrar(value)}</p></div>)}</section>
+    <div className="mt-4 flex flex-wrap gap-2">{FILTROS.map((f) => <button key={f.id} onClick={() => actions.onFiltrar(f.id)} className={`rounded-xl px-4 py-2 text-xs font-semibold ${data.filtroRadar === f.id ? 'bg-emerald-500 text-slate-950' : 'border border-slate-800 bg-slate-900 text-slate-300'}`}>{f.id === 'todos' ? f.label : `${f.label} (${Number(metas[f.id]) || 0}%)`}</button>)}<select value={ordem} onChange={(e) => setOrdem(e.target.value)} className="rounded-xl border border-slate-800 bg-slate-900 px-3 py-2 text-xs text-slate-300"><option value="melhor">Melhor Oportunidade</option><option value="peso">Menor Peso na Carteira</option><option value="dy">Maior DY</option></select></div>
+    <div className="mt-4 grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3">{ordenados.map((a) => <article key={a.ticker} className="flex flex-col justify-between gap-4 rounded-2xl border border-slate-800 bg-slate-900/80 p-5"><div><div className="flex justify-between"><div><div className="flex items-center gap-2"><b className="text-lg text-white">{a.ticker}</b><span className="rounded bg-slate-800 px-2 py-0.5 text-[11px] text-slate-300">{a.setor}</span></div><p className="text-2xl font-bold text-white">{mostrar(a.preco)}</p></div><span className="text-xs font-bold text-amber-300">{a.score}/100</span></div>{bloqueado(a) && <p className="mt-2 text-[11px] text-slate-500">🔒 Bloqueada no Nível Atual</p>}<div className="mt-4 grid grid-cols-2 gap-2 text-xs text-slate-400"><span className="rounded bg-slate-950 p-2">DY <b className="text-emerald-300">{Number(a.dyAnual || 0).toFixed(2)}%</b></span><span className="rounded bg-slate-950 p-2">Teto <b className="text-white">{mostrar(a.teto)}</b></span><span className="rounded bg-slate-950 p-2">Peso <b className="text-white">{Number(a.pesoClasse || 0).toFixed(1)}%</b></span><span className="rounded bg-slate-950 p-2">PM <b className="text-sky-300">{a.pm > 0 ? mostrar(a.pm) : '—'}</b></span></div><p className="mt-3 text-xs text-slate-400">{a.cotas || 0} cotas • Dividendo mensal {mostrar(a.dividendoMensalEstimado)} • Número Mágico: {a.dividendoMensalEstimado > 0 ? Math.ceil(a.preco / a.dividendoMensalEstimado) : '—'}</p></div><div className="grid grid-cols-3 gap-2"><button onClick={() => alternar(a.ticker)} className="rounded-lg bg-amber-400 py-2 text-xs font-bold text-slate-950">{selecionados.has(a.ticker) ? '✓ Selecionado' : 'Comprar'}</button><button onClick={() => setEditando({ ...a })} className="rounded-lg bg-slate-800 py-2 text-white"><Edit3 className="mx-auto h-4 w-4" /></button><a href={a.linkInvestidor10} target="_blank" rel="noopener noreferrer" className="rounded-lg bg-slate-800 py-2 text-center text-white"><ExternalLink className="mx-auto h-4 w-4" /></a></div></article>)}</div>
+    {editando && <form onSubmit={salvarEdicao} className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4"><div className="w-full max-w-md space-y-3 rounded-2xl border border-slate-700 bg-slate-900 p-5"><h3 className="font-bold text-white">Editar {editando.ticker}</h3>{['teto', 'dyAnual', 'vp', 'cotas', 'pm'].map((campo) => <input key={campo} type="number" step="0.01" placeholder={campo} value={editando[campo] ?? ''} onChange={(e) => setEditando({ ...editando, [campo]: e.target.value })} className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white" />)}<div className="flex gap-2"><button className="flex-1 rounded-lg bg-emerald-500 py-2 font-bold text-slate-950">Salvar</button><button type="button" onClick={() => setEditando(null)} className="flex-1 rounded-lg bg-slate-800 py-2 text-white">Cancelar</button></div></div></form>}
+  </>;
 }

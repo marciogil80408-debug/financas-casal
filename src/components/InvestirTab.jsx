@@ -37,7 +37,7 @@ const SimulacaoTooltip = ({ active, payload }) => {
   );
 };
 
-function SimulacaoChart({ serieAnual }) {
+function SimulacaoChart({ serieAnual, mensal = false }) {
   const serieSegura = useMemo(
     () => Array.isArray(serieAnual) ? serieAnual.filter((ponto) => ponto && typeof ponto === 'object') : [],
     [serieAnual]
@@ -59,7 +59,7 @@ function SimulacaoChart({ serieAnual }) {
           type="number"
           domain={[0, anoFinal]}
           ticks={serieSegura.map((ponto) => Number(ponto.ano) || 0)}
-          tickFormatter={(ano) => `${ano}a`}
+          tickFormatter={(ano) => mensal ? (ano === 0 ? 'Inicial' : `M${ano}`) : `${ano}a`}
           interval="preserveStartEnd"
           minTickGap={16}
           stroke="#64748b"
@@ -84,7 +84,7 @@ function SimulacaoChart({ serieAnual }) {
         <Area
           type="monotone"
           dataKey="patrimonio"
-          name="Patrimônio Total"
+          name="Com Juros Compostos + Reinvestimento"
           stroke="#10B981"
           strokeWidth={3}
           fill="url(#corPatrimonio)"
@@ -94,7 +94,7 @@ function SimulacaoChart({ serieAnual }) {
         <Area
           type="monotone"
           dataKey="totalAportado"
-          name="Total Aportado"
+          name="Total Aportado (Do Bolso)"
           stroke="#EAB308"
           strokeWidth={2}
           fill="transparent"
@@ -112,6 +112,48 @@ const formatarBRL2 = (valor) => `R$ ${new Intl.NumberFormat('pt-BR', { minimumFr
 const formatarUSD = (valor) => `$ ${new Intl.NumberFormat('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(Number(valor) || 0)}`;
 const formatarVariacao = (valor) => `${Number(valor) >= 0 ? '+' : ''}${new Intl.NumberFormat('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(Number(valor) || 0)}%`;
 const corVariacao = (valor) => Number(valor) >= 0 ? 'text-emerald-400' : 'text-rose-400';
+
+// Compra sempre o menor saldo projetado; o desempate pelo maior preço evita
+// que ativos baratos consumam todo o troco antes dos ativos de maior valor.
+export const calcularOrdemEquilibrada = (ativosSelecionados = [], valorDisponivel = 0) => {
+  const ativos = (Array.isArray(ativosSelecionados) ? ativosSelecionados : [])
+    .map((ativo) => ({
+      ...ativo,
+      ticker: String(ativo?.ticker || ''),
+      nome: String(ativo?.nome || ativo?.ticker || ''),
+      precoAtual: Number(ativo?.precoAtual ?? ativo?.preco) || 0,
+      saldoProjetado: (Number(ativo?.qtdAtual ?? ativo?.cotas) || 0) * (Number(ativo?.precoAtual ?? ativo?.preco) || 0),
+      cotasComprar: 0,
+    }))
+    .filter((ativo) => ativo.ticker && ativo.precoAtual > 0);
+  let saldoRestante = Math.max(0, Number(valorDisponivel) || 0);
+  const limite = Math.max(100, Math.ceil(saldoRestante / Math.min(...ativos.map((a) => a.precoAtual), 1)) + ativos.length + 1);
+  let iteracoes = 0;
+  while (saldoRestante > 0 && iteracoes < limite) {
+    const possiveis = ativos.filter((ativo) => ativo.precoAtual <= saldoRestante + 0.000001);
+    if (!possiveis.length) break;
+    const escolhido = possiveis.sort((a, b) => b.precoAtual - a.precoAtual || a.ticker.localeCompare(b.ticker))
+      .reduce((menor, atual) => atual.saldoProjetado < menor.saldoProjetado ? atual : menor);
+    escolhido.cotasComprar += 1;
+    escolhido.saldoProjetado += escolhido.precoAtual;
+    saldoRestante -= escolhido.precoAtual;
+    iteracoes += 1;
+  }
+  const lista = ativos.map((ativo) => ({
+    ticker: ativo.ticker,
+    nome: ativo.nome,
+    precoAtual: ativo.precoAtual,
+    cotasComprar: ativo.cotasComprar,
+    totalGasto: Number((ativo.cotasComprar * ativo.precoAtual).toFixed(2)),
+    saldoAntes: Number((ativo.saldoProjetado - ativo.cotasComprar * ativo.precoAtual).toFixed(2)),
+    saldoDepois: Number(ativo.saldoProjetado.toFixed(2)),
+  }));
+  return {
+    lista,
+    totalInvestido: Number((lista.reduce((total, item) => total + item.totalGasto, 0)).toFixed(2)),
+    trocoRestante: Number(Math.max(0, saldoRestante).toFixed(2)),
+  };
+};
 
 export default function InvestirTab({ data = {}, actions = {} }) {
   const {
@@ -1067,7 +1109,7 @@ export default function InvestirTab({ data = {}, actions = {} }) {
                 <div className="flex items-center gap-3">
                   <input
                     type="range"
-                    min="5"
+                    min="1"
                     max="30"
                     step="1"
                     aria-label="Prazo de acumulação do simulador"
@@ -1075,14 +1117,17 @@ export default function InvestirTab({ data = {}, actions = {} }) {
                     onChange={(event) => setPrazoSimulador(Number(event.target.value))}
                     className="min-w-0 flex-1 accent-amber-400 cursor-pointer"
                   />
+                  <div className="flex flex-wrap gap-1.5">
+                    {[1, 3, 5, 10, 20].map((prazo) => <button key={prazo} type="button" onClick={() => setPrazoSimulador(prazo)} className={`rounded-lg px-2 py-1 text-[11px] font-semibold ${Number(prazoSimulador) === prazo ? 'bg-amber-400 text-slate-950' : 'bg-slate-800 text-slate-300'}`}>{prazo === 1 ? '1 Ano (12 meses)' : `${prazo} anos`}</button>)}
+                  </div>
                   <input
                     id="prazo-simulador"
                     type="number"
-                    min="5"
+                    min="1"
                     max="30"
                     step="1"
                     value={prazoSimulador}
-                    onChange={(event) => setPrazoSimulador(Math.max(5, Math.min(30, Number(event.target.value))))}
+                    onChange={(event) => setPrazoSimulador(Math.max(1, Math.min(30, Number(event.target.value))))}
                     className="w-24 rounded-lg border border-slate-700 bg-slate-950 px-2 py-1.5 text-right text-sm text-white"
                   />
                 </div>
@@ -1104,8 +1149,19 @@ export default function InvestirTab({ data = {}, actions = {} }) {
           </div>
 
           <div className="lg:col-span-2 h-72 w-full min-w-0">
-            <SimulacaoChart serieAnual={simulacao.serieAnual} />
+            <SimulacaoChart serieAnual={simulacao.serieAnual} mensal={Number(prazoSimulador) === 1} />
           </div>
+        </div>
+
+        <div className="mt-5 rounded-xl border border-violet-500/20 bg-violet-500/5 p-4">
+          <p className="text-xs font-bold text-violet-200">Bola de Neve (Reinvestindo 100% dos Rendimentos + Aporte Fixo) versus Só Dinheiro do Bolso (Sem Reinvestir)</p>
+          <div className="mt-3 grid grid-cols-2 gap-3 sm:grid-cols-4">
+            <div><p className="text-[10px] text-slate-400">Sai do seu bolso</p><p className="font-bold text-white">{mostrarValor(simulacao.totalAportado)}</p></div>
+            <div><p className="text-[10px] text-slate-400">Lucro extra dos juros</p><p className="font-bold text-sky-300">{mostrarValor(simulacao.jurosAcumulados)}</p></div>
+            <div><p className="text-[10px] text-slate-400">Patrimônio final</p><p className="font-bold text-emerald-300">{mostrarValor(simulacao.patrimonioFinal)}</p></div>
+            <div><p className="text-[10px] text-slate-400">Renda passiva final</p><p className="font-bold text-amber-300">{mostrarValor(simulacao.rendaVitaliciaMensal)}</p></div>
+          </div>
+          {Number(prazoSimulador) === 1 && <details className="mt-4"><summary className="cursor-pointer text-xs font-semibold text-slate-300">Ver mês a mês (12 meses)</summary><div className="mt-2 overflow-auto"><table className="w-full text-left text-xs"><thead><tr className="text-slate-500"><th className="p-2">Mês</th><th className="p-2">Aporte do Mês</th><th className="p-2">Rendimento reinvestido</th><th className="p-2">Saldo acumulado</th></tr></thead><tbody>{simulacao.serieAnual.slice(1).map((ponto) => <tr key={ponto.mes} className="border-t border-slate-800 text-slate-300"><td className="p-2">{ponto.mes}</td><td className="p-2">{mostrarValor(simulacao.aporteMensal)}</td><td className="p-2">{mostrarValor(Math.max(0, ponto.jurosAcumulados - (simulacao.serieAnual[ponto.mes - 1]?.jurosAcumulados || 0)))}</td><td className="p-2 font-semibold text-emerald-300">{mostrarValor(ponto.patrimonio)}</td></tr>)}</tbody></table></div></details>}
         </div>
 
         <div className="mt-5 grid grid-cols-2 gap-3 sm:grid-cols-3">
