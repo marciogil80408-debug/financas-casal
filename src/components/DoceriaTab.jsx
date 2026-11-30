@@ -49,13 +49,15 @@ export default function DoceriaTab({
       ['transacoes', 'transacoes'],
       ['devedores', 'devedores'],
       ['contasPagar', 'contas_pagar'],
-    ].map(([chave, colecao]) => onSnapshot(
+    ].map(([chave, colecao]) => {
+      try {
+        return onSnapshot(
       collection(dbFabrica, colecao),
       (snapshot) => {
         if (!ativo) return;
         setFabrica((anterior) => ({ ...anterior, [chave]: snapshot.docs.map((item) => ({ id: item.id, ...item.data() })) }));
         leiturasConcluidas += 1;
-        if (leiturasConcluidas === 3) {
+        if (leiturasConcluidas >= 3) {
           setFabricaStatus('conectada');
           setFabricaErro('');
         }
@@ -66,7 +68,14 @@ export default function DoceriaTab({
         setFabricaStatus('erro');
         setFabricaErro('Leitura da Fábrica JM indisponível no momento.');
       }
-    ));
+        );
+      } catch (error) {
+        console.warn(`Não foi possível assinar a coleção ${colecao} da Fábrica JM.`, error);
+        setFabricaStatus('erro');
+        setFabricaErro('Leitura da Fábrica JM indisponível no momento.');
+        return null;
+      }
+    }).filter(Boolean);
     return () => {
       ativo = false;
       leituras.forEach((desinscrever) => desinscrever());
@@ -103,8 +112,11 @@ export default function DoceriaTab({
   const caixaMercadoPago = Math.max(0, Number(dados.mercadoPagoDoceria) || 0);
   const caixaGiroTotal = caixaPicPay + caixaMercadoPago;
   const mesAtual = mesAtualISO();
+  const compraEhDoceria = (compra) => (
+    compra?.centroCusto === 'JM Docinhos' || compra?.reembolsoJM === true || compra?.reembolso === 'JM Docinhos'
+  );
   const compraDoceriaEmAberto = (compra) => (
-    compra?.centroCusto === 'JM Docinhos' &&
+    compraEhDoceria(compra) &&
     compra?.reembolsadoMes !== mesAtual &&
     (compra?.tipo === 'parcelada'
       ? Number(compra.parcelaAtual) <= Number(compra.totalParcelas)
@@ -128,12 +140,16 @@ export default function DoceriaTab({
     ));
   const totalDevidoDoceria = dividasDoceria.reduce((total, item) => total + item.total, 0);
   const dataFabricaISO = (valor) => {
-    if (typeof valor === 'string') return valor.slice(0, 10);
-    if (valor?.toDate) return valor.toDate().toISOString().slice(0, 10);
-    if (valor instanceof Date) return valor.toISOString().slice(0, 10);
+    try {
+      if (typeof valor === 'string') return valor.slice(0, 10);
+      if (valor?.toDate) return valor.toDate().toISOString().slice(0, 10);
+      if (valor instanceof Date) return valor.toISOString().slice(0, 10);
+    } catch {
+      return '';
+    }
     return '';
   };
-  const formaCartao = (valor) => ['cartão', 'cartao'].includes(String(valor || '').trim().toLowerCase());
+  const formaCartao = (valor) => String(valor || '').trim().toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '') === 'cartao';
   const contasPagarFabrica = fabrica.contasPagar
     .map((conta) => ({
       ...conta,
@@ -176,7 +192,7 @@ export default function DoceriaTab({
 
   const pagarDividaDoceria = (item) => {
     const escolha = window.prompt(
-      `Pagar ${formatBRL(item.total)} de ${item.cartao.nome}. Digite 1 para PicPay Dia a Dia ou 2 para Mercado Pago.`
+      `Pagar ${mostrarSaldo(item.total)} de ${item.cartao.nome}. Digite 1 para PicPay Dia a Dia ou 2 para Mercado Pago.`
     );
     const campo = escolha === '1'
       ? 'picpayDiaADiaDoceria'
@@ -216,7 +232,7 @@ export default function DoceriaTab({
 
   const confirmarVendaPrecificada = () => {
     if (!produto.trim() || precoVendaTotal <= 0) return;
-    if (!window.confirm(`Registrar ${formatBRL(precoVendaTotal)} de faturamento para "${produto.trim()}" no Caixa da Doceria?`)) return;
+    if (!window.confirm(`Registrar ${mostrarSaldo(precoVendaTotal)} de faturamento para "${produto.trim()}" no Caixa da Doceria?`)) return;
     onRegistrarVenda(produto.trim(), precoVendaTotal);
   };
 
@@ -290,7 +306,7 @@ export default function DoceriaTab({
           <div className="rounded-lg bg-slate-950/60 p-3"><p className="text-[10px] text-slate-500">Fábrica JM</p><p className="mt-1 text-sm font-bold text-white">{mostrarSaldo(totalPendenteFabrica)}</p></div>
           <div className="rounded-lg bg-amber-500/5 p-3"><p className="text-[10px] text-amber-200">Total Geral a Pagar</p><p className="mt-1 text-sm font-bold text-white">{mostrarSaldo(totalGeralPagar)}</p></div>
         </div>
-        <p className={`rounded-lg px-3 py-2 text-xs font-semibold ${caixaGiroTotal >= totalDevidoDoceria ? 'bg-emerald-500/10 text-emerald-300' : 'bg-rose-500/10 text-rose-300'}`}>
+        <p className={`rounded-lg px-3 py-2 text-xs font-semibold ${caixaGiroTotal >= totalGeralPagar ? 'bg-emerald-500/10 text-emerald-300' : 'bg-rose-500/10 text-rose-300'}`}>
           {caixaGiroTotal >= totalGeralPagar
             ? `Cobertura de Caixa: sobra estimada ${mostrarSaldo(caixaGiroTotal - totalGeralPagar)}`
             : `Cobertura de Caixa: falta juntar nas vendas ${mostrarSaldo(totalGeralPagar - caixaGiroTotal)}`}
@@ -429,7 +445,7 @@ export default function DoceriaTab({
           </div>
           <div className="mt-2 flex justify-between text-xs text-slate-400">
             <span>Livre: {mostrarSaldo(dados.doceriaTeto - saldoDoceria)}</span>
-            <span>Teto: {formatBRL(dados.doceriaTeto)}</span>
+            <span>Teto: {mostrarSaldo(dados.doceriaTeto)}</span>
           </div>
         </div>
 
@@ -554,28 +570,28 @@ export default function DoceriaTab({
             <div className="grid grid-cols-2 gap-2 text-xs">
               <div className="rounded-lg bg-slate-950/70 p-3">
                 <p className="text-slate-500">Custo Total{produto ? ` · ${produto}` : ''}</p>
-                <p className="mt-1 font-bold text-white">{formatBRL(custoTotal)}</p>
+                <p className="mt-1 font-bold text-white">{mostrarSaldo(custoTotal)}</p>
               </div>
               <div className="rounded-lg bg-slate-950/70 p-3">
                 <p className="text-slate-500">Custo por Unidade</p>
-                <p className="mt-1 font-bold text-white">{formatBRL(custoPorUnidade)}</p>
+                <p className="mt-1 font-bold text-white">{mostrarSaldo(custoPorUnidade)}</p>
               </div>
               <div className="rounded-lg bg-emerald-500/10 p-3">
                 <p className="text-emerald-200">Preço de Venda Sugerido · total</p>
-                <p className="mt-1 font-bold text-emerald-300">{formatBRL(precoVendaTotal)}</p>
+                <p className="mt-1 font-bold text-emerald-300">{mostrarSaldo(precoVendaTotal)}</p>
               </div>
               <div className="rounded-lg bg-emerald-500/10 p-3">
                 <p className="text-emerald-200">Preço de Venda Sugerido / unidade</p>
-                <p className="mt-1 font-bold text-emerald-300">{formatBRL(precoVendaSugerido)}</p>
+                <p className="mt-1 font-bold text-emerald-300">{mostrarSaldo(precoVendaSugerido)}</p>
               </div>
               <div className="rounded-lg bg-sky-500/10 p-3">
                 <p className="text-sky-200">Lucro Líquido Total estimado</p>
-                <p className="mt-1 font-bold text-sky-300">{formatBRL(lucroTotalPrecificador)}</p>
+                <p className="mt-1 font-bold text-sky-300">{mostrarSaldo(lucroTotalPrecificador)}</p>
               </div>
             </div>
             <div className="flex flex-wrap justify-between gap-2 rounded-lg border border-amber-500/20 bg-amber-500/5 p-3 text-xs">
-              <span className="text-slate-300">Cofrinho JM Docinhos: {formatBRL(lucroTotalPrecificador * percentualReinvestirNumerico / 100)}</span>
-              <span className="text-amber-200">Pró-labore do Casal: {formatBRL(lucroTotalPrecificador * (100 - percentualReinvestirNumerico) / 100)}</span>
+              <span className="text-slate-300">Cofrinho JM Docinhos: {mostrarSaldo(lucroTotalPrecificador * percentualReinvestirNumerico / 100)}</span>
+              <span className="text-amber-200">Pró-labore do Casal: {mostrarSaldo(lucroTotalPrecificador * (100 - percentualReinvestirNumerico) / 100)}</span>
             </div>
             <div className="grid gap-2 sm:grid-cols-2">
               <button
@@ -696,7 +712,7 @@ export default function DoceriaTab({
                     </div>
                     <div className="flex items-center gap-4">
                       <span className={`text-sm font-bold ${entrada ? 'text-emerald-400' : retirada ? 'text-amber-300' : 'text-rose-400'}`}>
-                        {entrada ? '+' : '-'} {formatBRL(movimento.valor)}
+                        {entrada ? '+' : '-'} {mostrarSaldo(movimento.valor)}
                       </span>
                       <button
                         onClick={() => onRemoverMovimento(movimento)}

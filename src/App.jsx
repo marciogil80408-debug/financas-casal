@@ -1863,6 +1863,8 @@ export default function App() {
               cartoes={dados.cartoes}
               comprasCartao={dados.comprasCartao}
               onAtualizarCaixaGiro={(campo, valor) => {
+                if (!['picpayDiaADiaDoceria', 'mercadoPagoDoceria'].includes(campo)) return false;
+                if (!Number.isFinite(Number(valor)) || Number(valor) < 0) return false;
                 setDados((prev) => ({ ...prev, [campo]: Math.max(0, Number(valor) || 0) }));
                 return true;
               }}
