@@ -2049,6 +2049,7 @@ export default function App() {
                 valorMeta,
                 rebalanceamento,
                 ativosAnalisados,
+                brapiToken,
               }}
               actions={{
                 onAbrirAporte: abrirModalAporteGeral,
