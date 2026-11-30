@@ -3,6 +3,7 @@ import { ArrowRightLeft, Plus, Trash2, Wallet } from 'lucide-react';
 import { collection, onSnapshot } from 'firebase/firestore';
 import { dbFabrica } from '../firebaseFabrica';
 import { arredondarBRL, formatBRL, formatarPercentualBR } from '../utils/simulacao';
+import { ESTILOS_BANCO } from '../utils/bancos';
 
 const mesAtualISO = () => {
   const hoje = new Date();

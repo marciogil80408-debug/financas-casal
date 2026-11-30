@@ -4,6 +4,7 @@ import {
   Trash2, Wifi, X,
 } from 'lucide-react';
 import { formatBRL } from '../utils/simulacao';
+import { ESTILOS_BANCO } from '../utils/bancos';
 
 const mesLocalAtual = () => {
   const hoje = new Date();
@@ -135,7 +136,7 @@ export default function CartoesTab({
   const [formCompra, setFormCompra] = useState(COMPRA_VAZIA);
   const [erroFormulario, setErroFormulario] = useState('');
   const [mensagemAcerto, setMensagemAcerto] = useState('');
-  const [origemAcerto, setOrigemAcerto] = useState('combinar');
+  const [origemAcerto, setOrigemAcerto] = useState('combinado');
   const [cartaoSelecionadoId, setCartaoSelecionadoId] = useState(null);
   const valorMonetario = (valor) => (ocultarSaldos ? 'R$ •••••' : formatBRL(valor));
   useEffect(() => {
@@ -328,7 +329,7 @@ export default function CartoesTab({
   const renderCartao = (cartao, indice) => {
     const resumo = resumoCartao(cartao);
     const selecionado = cartaoSelecionadoId === cartao.id;
-    const estilo = ESTILOS_CARTAO[cartao.modelo] || ESTILOS_CARTAO.PicPay;
+    const estilo = ESTILOS_BANCO[cartao.modelo] || ESTILOS_BANCO.Outros;
     const critico = resumo.percentualUso >= 90;
     const atencao = resumo.percentualUso >= 70 && !critico;
     const corBarra = critico ? 'bg-rose-500' : atencao ? 'bg-amber-400' : 'bg-emerald-500';
@@ -489,7 +490,7 @@ export default function CartoesTab({
                 <ArrowRightLeft className="h-3.5 w-3.5" /> Fazer Acerto com Cofrinho Doceria
               </button>
               <select value={origemAcerto} onChange={(event) => setOrigemAcerto(event.target.value)} className="rounded-lg border border-slate-700 bg-slate-950 px-2 py-2 text-[10px] text-slate-300">
-                <option value="combinar">Combinar os 2</option>
+                <option value="combinado">Combinar PicPay + Mercado Pago</option>
                 <option value="picpayDiaADiaDoceria">PicPay Dia a Dia</option>
                 <option value="mercadoPagoDoceria">Mercado Pago Joélia</option>
               </select>

@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { AlertTriangle, Check, Minus, Plus, ShieldCheck, Sparkles, Store, Wallet } from 'lucide-react';
 import { arredondarBRL, calcularTaxaDiariaCDI, formatBRL, formatarPercentualBR } from '../utils/simulacao';
+import { ESTILOS_BANCO } from '../utils/bancos';
 
 const META_CASA = 8000;
 const META_RESERVA_PESSOAL = 20000;
@@ -8,7 +9,7 @@ const META_NUBANK = 5000;
 const mesAtualISO = () => { const hoje = new Date(); return `${hoje.getFullYear()}-${String(hoje.getMonth() + 1).padStart(2, '0')}`; };
 const nomeCofrinho = (id) => ({ picpayMarcio121: 'PicPay Márcio 121%', picpayJoelia110: 'Cofrinho 110% CDI', nubankMarcio: 'Nubank Márcio', nubankJoelia: 'Nubank Joélia', mercadoPago: 'Mercado Pago' }[id] || id);
 
-export default function InicioTab({ dados, gastoCasaTotal, saldoBancoInter, ativosAnalisados = [], patrimonioPessoal = 0, resumoCarteiraB3 = {}, nivelRiqueza = {}, modoOportunidadeExtrema = false, onAbrirAba, onAtualizarSaldoConta, onAtualizarRegraPicPay121, onSalvarAportePadrao, onAdicionarExtratoRenda, onConciliarSaldoConta, ocultarSaldos = true }) {
+export default function InicioTab({ dados, gastoCasaTotal, saldoBancoInter, ativosAnalisados = [], patrimonioPessoal = 0, resumoCarteiraB3 = {}, nivelRiqueza = {}, modoOportunidadeExtrema = false, onAbrirAba, onAtualizarSaldoConta, onAtualizarRegraPicPay121, onSalvarAportePadrao, onAdicionarExtratoRenda, onConciliarSaldoConta, onSalvarCofrinhoExtra, onRemoverCofrinhoExtra, onAtualizarSaldoCofrinhoExtra, onConciliarCofrinhoExtra, ocultarSaldos = true }) {
   const contas = dados.contas || {};
   const saldos = { picpayMarcio121: Number(contas.picpayMarcio121?.saldo) || 0, picpayJoelia110: Number(contas.picpayJoelia110?.saldo) || 0, nubankMarcio: Number(contas.nubankMarcio?.saldo) || 0, nubankJoelia: Number(contas.nubankJoelia?.saldo) || 0, mercadoPago: Number(contas.mercadoPago?.saldo) || 0, bancoInter: Number(saldoBancoInter) || 0, picpayJMDocinhos: Number(dados.doceriaSaldo) || 0 };
   const metaCasa = Number(dados.metaCasa) || META_CASA;
@@ -16,6 +17,8 @@ export default function InicioTab({ dados, gastoCasaTotal, saldoBancoInter, ativ
   const [ajusteAberto, setAjusteAberto] = useState(null); const [valorAjuste, setValorAjuste] = useState('');
   const [conciliacaoAberta, setConciliacaoAberta] = useState(null); const [conciliacao, setConciliacao] = useState('');
   const [aporteAberto, setAporteAberto] = useState(false); const [aporteInput, setAporteInput] = useState(String(Number(dados.aporteMensalBase) || 2000));
+  const [modalExtra, setModalExtra] = useState(false);
+  const [extraForm, setExtraForm] = useState({ banco: 'Outros', apelido: '', titular: 'Márcio', categoria: 'pessoal', percentualCDI: '100', tetoAporte: '', saldo: '0' });
   const mostrarSaldo = (valor) => ocultarSaldos ? 'R$ •••••' : formatBRL(valor);
   const percentualCasa = Math.max(0, (Number(gastoCasaTotal) || 0) / metaCasa * 100);
   const totalReserva = saldos.picpayMarcio121 + saldos.nubankMarcio + saldos.nubankJoelia;

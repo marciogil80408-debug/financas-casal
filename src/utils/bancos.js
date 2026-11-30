@@ -1,5 +1,16 @@
-export const ESTILOS_BANCO = {};
-export const LISTA_BANCOS = [];
+const estilo = (gradiente, borda, destaque, badge, chip, texto, banco) => ({ gradiente, borda, destaque, badge, chip, texto, banco });
+
+export const ESTILOS_BANCO = {
+  PicPay: estilo('from-black via-slate-950 to-emerald-950', 'border-emerald-500/30', 'text-emerald-300', 'bg-emerald-500/15 text-emerald-200', 'bg-emerald-300', 'text-white', 'PICPAY'),
+  Nubank: estilo('from-violet-700 via-purple-800 to-indigo-950', 'border-violet-400/30', 'text-violet-200', 'bg-violet-500/20 text-violet-200', 'bg-amber-200', 'text-white', 'nu'),
+  'Banco Inter': estilo('from-orange-400 via-orange-600 to-red-700', 'border-orange-400/40', 'text-orange-200', 'bg-orange-500/20 text-orange-100', 'bg-amber-200', 'text-white', 'inter'),
+  'Banco Inter Black': estilo('from-black via-slate-900 to-orange-950', 'border-orange-500/30', 'text-orange-200', 'bg-orange-500/20 text-orange-100', 'bg-orange-300', 'text-orange-100', 'inter black'),
+  'Mercado Pago': estilo('from-slate-950 via-blue-950 to-slate-900', 'border-sky-500/30', 'text-sky-200', 'bg-sky-500/15 text-sky-200', 'bg-sky-200', 'text-sky-100', 'mercado pago'),
+  InfinitePay: estilo('from-black via-slate-950 to-lime-950', 'border-lime-500/30', 'text-lime-200', 'bg-lime-500/15 text-lime-200', 'bg-lime-300', 'text-lime-100', 'INFINITEPAY'),
+  'Magazine Luiza / Magalu': estilo('from-sky-200 via-slate-100 to-sky-400', 'border-sky-300/40', 'text-slate-950', 'bg-sky-500/20 text-slate-950', 'bg-amber-300', 'text-slate-950', 'MAGALU'),
+  Outros: estilo('from-slate-700 via-slate-800 to-slate-950', 'border-slate-600', 'text-slate-200', 'bg-slate-500/20 text-slate-200', 'bg-slate-300', 'text-white', 'OUTROS'),
+};
+export const LISTA_BANCOS = Object.keys(ESTILOS_BANCO);
 
 export const parseInputBRL = (valor) => {
   const texto = String(valor ?? '').trim();
