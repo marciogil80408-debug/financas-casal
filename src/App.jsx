@@ -788,6 +788,18 @@ export default function App() {
       setErroB3('Cole seu token gratuito da Brapi.dev para puxar preços ao vivo da B3.');
       return;
     }
+    const cacheKey = `brapi_cotacoes_v1_${tokenUsar}`;
+    try {
+      const cache = JSON.parse(localStorage.getItem(cacheKey) || 'null');
+      if (cache && Array.isArray(cache.ativos) && Number.isFinite(Number(cache.timestamp)) && Date.now() - Number(cache.timestamp) < 15 * 60 * 1000) {
+        setAtivos(normalizarAtivos(cache.ativos));
+        setUltimaSync(cache.horario || new Date(Number(cache.timestamp)).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' }));
+        setErroB3('');
+        return;
+      }
+    } catch {
+      // Cache indisponível: usa os preços já salvos.
+    }
     setCarregandoB3(true);
     setErroB3('');
     try {
@@ -811,8 +823,15 @@ export default function App() {
           }
         })
       );
-      setAtivos(listaAtualizada);
-      setUltimaSync(new Date().toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' }));
+      const ativosSeguros = normalizarAtivos(listaAtualizada);
+      const horario = new Date().toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
+      setAtivos(ativosSeguros);
+      setUltimaSync(horario);
+      try {
+        localStorage.setItem(cacheKey, JSON.stringify({ ativos: ativosSeguros, timestamp: Date.now(), horario }));
+      } catch {
+        // Persistência do cache é opcional.
+      }
     } catch {
       setErroB3('Não foi possível conectar na API agora. Verifique seu token ou internet.');
     } finally {
