@@ -1846,6 +1846,7 @@ export default function App() {
               onVirarMes={virarMesCartoes}
               onContarCompraPicPay={contarCompraPicPay}
               onFazerAcertoJM={fazerAcertoJMCartao}
+              ocultarSaldos={ocultarSaldos}
             />
           )}
 

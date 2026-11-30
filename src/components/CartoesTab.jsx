@@ -121,6 +121,7 @@ export default function CartoesTab({
   onVirarMes,
   onContarCompraPicPay,
   onFazerAcertoJM,
+  ocultarSaldos = false,
 }) {
   const [filtroTitular, setFiltroTitular] = useState('todos');
   const [mesAtual, setMesAtual] = useState(MES_ATUAL_INICIAL);
@@ -131,6 +132,8 @@ export default function CartoesTab({
   const [formCompra, setFormCompra] = useState(COMPRA_VAZIA);
   const [erroFormulario, setErroFormulario] = useState('');
   const [mensagemAcerto, setMensagemAcerto] = useState('');
+  const [cartaoSelecionadoId, setCartaoSelecionadoId] = useState(null);
+  const valorMonetario = (valor) => (ocultarSaldos ? 'R$ •••••' : formatBRL(valor));
   useEffect(() => {
     const timer = window.setInterval(() => {
       const novoMes = mesLocalAtual();
@@ -281,9 +284,9 @@ export default function CartoesTab({
   };
 
   const confirmarAcerto = (cartao, reembolso) => {
-    if (!window.confirm(`Deduzir ${formatBRL(reembolso)} do Cofrinho Doceria e marcar este cartão como acertado?`)) return;
+    if (!window.confirm(`Deduzir ${valorMonetario(reembolso)} do Cofrinho Doceria e marcar este cartão como acertado?`)) return;
     if (onFazerAcertoJM(cartao.id)) {
-      setMensagemAcerto(`Acerto de ${formatBRL(reembolso)} registrado para ${cartao.nome}.`);
+      setMensagemAcerto(`Acerto de ${valorMonetario(reembolso)} registrado para ${cartao.nome}.`);
     } else {
       setMensagemAcerto('Saldo insuficiente no Cofrinho Doceria para este acerto.');
     }
@@ -307,8 +310,9 @@ export default function CartoesTab({
     return { categoria, total: comprasMes + movimentos };
   });
 
-  const renderCartao = (cartao) => {
+  const renderCartao = (cartao, indice) => {
     const resumo = resumoCartao(cartao);
+    const selecionado = cartaoSelecionadoId === cartao.id;
     const estilo = ESTILOS_CARTAO[cartao.modelo] || ESTILOS_CARTAO.PicPay;
     const critico = resumo.percentualUso >= 90;
     const atencao = resumo.percentualUso >= 70 && !critico;
@@ -321,8 +325,13 @@ export default function CartoesTab({
     const progressoPicPay = Math.min(100, (resumo.fatura / 5000) * 100);
 
     return (
-      <article key={cartao.id} className="space-y-4 rounded-2xl border border-slate-800 bg-slate-900/80 p-4">
-        <div className={`relative aspect-[1.586/1] overflow-hidden rounded-2xl bg-gradient-to-br ${estilo.gradiente} p-5 shadow-xl`}>
+      <article key={cartao.id} style={{ zIndex: selecionado ? 30 : cartoesFiltrados.length - indice }} className={`relative rounded-2xl border border-slate-800 bg-slate-900/80 p-4 shadow-2xl transition-all duration-300 ${indice > 0 && !selecionado ? '-mt-14' : ''} ${selecionado ? 'ring-1 ring-emerald-400/40' : ''}`}>
+        <button
+          type="button"
+          onClick={() => setCartaoSelecionadoId(selecionado ? null : cartao.id)}
+          aria-expanded={selecionado}
+          className={`relative block w-full overflow-hidden rounded-2xl bg-gradient-to-br ${estilo.gradiente} p-5 text-left shadow-xl transition-all duration-300 ${selecionado ? 'aspect-[1.586/1]' : 'h-28 sm:h-32'}`}
+        >
           <div className="absolute -right-10 -top-12 h-40 w-40 rounded-full border border-white/10" />
           <div className="absolute -right-3 -top-5 h-32 w-32 rounded-full border border-white/10" />
           <div className={`relative flex h-full flex-col justify-between ${estilo.texto}`}>
@@ -347,17 +356,28 @@ export default function CartoesTab({
                 <p className="truncate text-[10px] uppercase tracking-[0.16em] opacity-70">{formatarTitular(cartao.titular)}</p>
                 <p className="mt-1 truncate text-[11px] font-medium">{cartao.funcao}</p>
               </div>
-              <p className="shrink-0 text-[10px] font-bold uppercase tracking-wider">{cartao.modelo}</p>
+              <div className="text-right">
+                <p className="shrink-0 text-[10px] font-bold uppercase tracking-wider">{cartao.modelo}</p>
+                <p className="mt-1 text-[11px] font-bold">{valorMonetario(resumo.fatura)}</p>
+              </div>
             </div>
           </div>
-        </div>
+        </button>
 
+        {selecionado && <div className="space-y-4 pt-4">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div>
             <h3 className="text-sm font-bold text-white">{cartao.apelido || `${cartao.modelo} • ${cartao.titular}`}</h3>
             <p className="mt-0.5 text-[11px] text-slate-400">{cartao.titular} · {cartao.funcao}</p>
           </div>
           <div className="flex flex-wrap gap-1.5">
+            <button
+              type="button"
+              onClick={onVirarMes}
+              className="flex cursor-pointer items-center gap-1 rounded-lg border border-slate-700 px-2.5 py-2 text-[10px] font-semibold text-slate-300 transition hover:bg-slate-800"
+            >
+              <RotateCcw className="h-3.5 w-3.5" /> Virar Mês
+            </button>
             <button
               type="button"
               onClick={() => iniciarCompra(cartao)}
@@ -402,7 +422,7 @@ export default function CartoesTab({
           ].map((item) => (
             <div key={item.label} className="rounded-xl border border-slate-800 bg-slate-950/70 p-3">
               <p className="text-[10px] text-slate-500">{item.label}</p>
-              <p className="mt-1 text-sm font-bold text-white">{formatBRL(item.valor)}</p>
+              <p className="mt-1 text-sm font-bold text-white">{valorMonetario(item.valor)}</p>
             </div>
           ))}
         </div>
@@ -420,7 +440,7 @@ export default function CartoesTab({
           </div>
           {resumo.legacy > 0 && (
             <p className="mt-1 text-[9px] text-slate-500">
-              Saldo legado de fatura sem compras detalhadas: {formatBRL(resumo.legacy)}
+              Saldo legado de fatura sem compras detalhadas: {valorMonetario(resumo.legacy)}
             </p>
           )}
         </div>
@@ -435,7 +455,7 @@ export default function CartoesTab({
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div>
                 <p className="text-xs font-bold text-amber-200">Reembolso JM Docinhos neste cartão</p>
-                <p className="mt-1 text-sm font-bold text-white">{formatBRL(resumo.reembolsoJM)}</p>
+                <p className="mt-1 text-sm font-bold text-white">{valorMonetario(resumo.reembolsoJM)}</p>
               </div>
               <button
                 type="button"
@@ -463,7 +483,7 @@ export default function CartoesTab({
             <div>
               <div className="mb-1 flex justify-between text-[10px] text-slate-400">
                 <span>Missão PicPay Epic</span>
-                <span>{formatBRL(resumo.fatura)} / {formatBRL(5000)}</span>
+                <span>{valorMonetario(resumo.fatura)} / {valorMonetario(5000)}</span>
               </div>
               <div className="h-2 overflow-hidden rounded-full bg-slate-800">
                 <div className="h-full rounded-full bg-gradient-to-r from-emerald-500 to-lime-300" style={{
@@ -471,7 +491,7 @@ export default function CartoesTab({
                 }} />
               </div>
               <p className="mt-1 text-[10px] text-slate-400">
-                Meta R$ 5.000/mês para isenção · cashback estimado: {formatBRL(resumo.cashbackPicPay)} (1,3%)
+                Meta R$ 5.000/mês para isenção · cashback estimado: {valorMonetario(resumo.cashbackPicPay)} (1,3%)
               </p>
             </div>
           </div>
@@ -490,7 +510,7 @@ export default function CartoesTab({
                   </p>
                 </div>
                 <div className="flex shrink-0 items-center gap-2">
-                  <span className="text-[10px] font-semibold text-white">{formatBRL(compra.valorParcela)}</span>
+                  <span className="text-[10px] font-semibold text-white">{valorMonetario(compra.valorParcela)}</span>
                   <button
                     type="button"
                     onClick={() => onRemoverCompra(compra.id)}
@@ -513,14 +533,20 @@ export default function CartoesTab({
             {resumo.projeccao.map((mes) => (
               <div key={mes.chave} className="text-center">
                 <p className="text-[9px] capitalize text-slate-500">{mes.rotulo}</p>
-                <p className="mt-0.5 text-xs font-bold text-sky-200">{formatBRL(mes.valor)}</p>
+                <p className="mt-0.5 text-xs font-bold text-sky-200">{valorMonetario(mes.valor)}</p>
               </div>
             ))}
           </div>
         </div>
+        </div>}
       </article>
     );
   };
+
+  const faturaConsolidada = cartoesFiltrados.reduce(
+    (total, cartao) => total + resumoCartao(cartao).fatura,
+    0
+  );
 
   return (
     <>
@@ -569,6 +595,14 @@ export default function CartoesTab({
         ))}
       </div>
 
+      <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-emerald-500/20 bg-gradient-to-r from-emerald-500/10 to-amber-500/5 p-4">
+        <div>
+          <p className="text-[10px] font-semibold uppercase tracking-[0.16em] text-emerald-300">Fatura consolidada do mês</p>
+          <p className="mt-1 text-2xl font-black text-white">{valorMonetario(faturaConsolidada)}</p>
+        </div>
+        <p className="text-right text-[11px] text-slate-400">{cartoesFiltrados.length} cartão(ões) no filtro atual</p>
+      </div>
+
       {mensagemAcerto && (
         <p role="status" className="rounded-xl border border-emerald-500/20 bg-emerald-500/5 p-3 text-xs text-emerald-200">
           {mensagemAcerto}
@@ -580,7 +614,7 @@ export default function CartoesTab({
           Nenhum cartão cadastrado para este filtro.
         </div>
       ) : (
-        <div className="grid grid-cols-1 gap-5 xl:grid-cols-2">
+        <div className="mx-auto flex max-w-3xl flex-col px-1 pb-2">
           {cartoesFiltrados.map(renderCartao)}
         </div>
       )}
@@ -596,7 +630,7 @@ export default function CartoesTab({
           {gastosPorCategoria.map(({ categoria, total }) => (
             <div key={categoria} className="rounded-xl border border-slate-800 bg-slate-950/60 p-3">
               <p className="truncate text-[10px] text-slate-400">{categoria}</p>
-              <p className="mt-1 text-sm font-bold text-white">{formatBRL(total)}</p>
+              <p className="mt-1 text-sm font-bold text-white">{valorMonetario(total)}</p>
             </div>
           ))}
         </div>
@@ -612,7 +646,7 @@ export default function CartoesTab({
             return (
               <div key={mes.chave} className="rounded-xl border border-slate-800 bg-slate-950/60 p-3 text-center">
                 <p className="text-[10px] capitalize text-slate-400">{mes.rotulo}</p>
-                <p className="mt-1 text-sm font-bold text-sky-200">{formatBRL(valor)}</p>
+                <p className="mt-1 text-sm font-bold text-sky-200">{valorMonetario(valor)}</p>
               </div>
             );
           })}
