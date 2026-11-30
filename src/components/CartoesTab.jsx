@@ -27,50 +27,6 @@ const gerarMesesProjecao = (mesBase) => {
   });
 };
 
-const ESTILOS_CARTAO = {
-  PicPay: {
-    gradiente: 'from-black via-slate-950 to-emerald-950',
-    texto: 'text-white',
-    chip: 'bg-emerald-300',
-    banco: 'PICPAY',
-  },
-  Nubank: {
-    gradiente: 'from-violet-700 via-purple-800 to-indigo-950',
-    texto: 'text-white',
-    chip: 'bg-amber-200',
-    banco: 'nu',
-  },
-  'Mercado Pago': {
-    gradiente: 'from-slate-950 via-blue-950 to-slate-900',
-    texto: 'text-sky-100',
-    chip: 'bg-sky-200',
-    banco: 'mercado pago',
-  },
-  InfinitePay: {
-    gradiente: 'from-black via-slate-950 to-lime-950',
-    texto: 'text-lime-100',
-    chip: 'bg-lime-300',
-    banco: 'INFINITEPAY',
-  },
-  'Magazine Luiza / Magalu': {
-    gradiente: 'from-sky-200 via-slate-100 to-sky-400',
-    texto: 'text-slate-950',
-    chip: 'bg-amber-300',
-    banco: 'MAGALU',
-  },
-  'Banco Inter': {
-    gradiente: 'from-orange-400 via-orange-600 to-red-700',
-    texto: 'text-white',
-    chip: 'bg-amber-200',
-    banco: 'inter',
-  },
-  'Banco Inter Black': {
-    gradiente: 'from-black via-slate-900 to-orange-950',
-    texto: 'text-orange-100',
-    chip: 'bg-orange-300',
-    banco: 'inter black',
-  },
-};
 
 const CARTAO_VAZIO = {
   modelo: 'PicPay',

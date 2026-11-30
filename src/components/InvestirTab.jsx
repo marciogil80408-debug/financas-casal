@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Activity, Globe, Lock, Plus, Save, ShoppingCart, Sliders, Sparkles, Target, Unlock } from 'lucide-react';
+import { Activity, Globe, Lock, Plus, Save, ShoppingCart, Sliders, Sparkles, Target } from 'lucide-react';
 import {
   Area, AreaChart, Cell, CartesianGrid, Legend, Pie, PieChart,
   ResponsiveContainer, Tooltip, XAxis, YAxis
@@ -9,14 +9,12 @@ import {
   calcularSimulacao,
   calcularMetaReversa,
   arredondarBRL,
-  formatBRL,
   formatarPercentualBR,
   calcularTaxaDiariaCDI,
   formatBRL as formatBRLOriginal,
 } from '../utils/simulacao';
 import { calcularOrdemEquilibrada, formatarInputBRL, mascaraMoedaDigitacao, parseInputBRL } from '../utils/bancos';
 
-export { calcularOrdemEquilibrada } from '../utils/bancos';
 
 const SimulacaoTooltip = ({ active, payload, mensal = false, ocultarSaldos = true }) => {
   if (!active || !payload?.length) return null;
@@ -125,45 +123,6 @@ const corVariacao = (valor) => Number(valor) >= 0 ? 'text-emerald-400' : 'text-r
 
 // Compra sempre o menor saldo projetado; o desempate pelo maior preço evita
 // que ativos baratos consumam todo o troco antes dos ativos de maior valor.
-const calcularOrdemEquilibradaLocal = (ativosSelecionados = [], valorDisponivel = 0) => {
-  const ativos = (Array.isArray(ativosSelecionados) ? ativosSelecionados : [])
-    .map((ativo) => ({
-      ...ativo,
-      ticker: String(ativo?.ticker || ''),
-      nome: String(ativo?.nome || ativo?.ticker || ''),
-      precoAtual: Number(ativo?.precoAtual ?? ativo?.preco) || 0,
-      saldoProjetado: (Number(ativo?.qtdAtual ?? ativo?.cotas) || 0) * (Number(ativo?.precoAtual ?? ativo?.preco) || 0),
-      cotasComprar: 0,
-    }))
-    .filter((ativo) => ativo.ticker && ativo.precoAtual > 0);
-  let saldoRestante = Math.max(0, Number(valorDisponivel) || 0);
-  const limite = Math.max(100, Math.ceil(saldoRestante / Math.min(...ativos.map((a) => a.precoAtual), 1)) + ativos.length + 1);
-  let iteracoes = 0;
-  while (saldoRestante > 0 && iteracoes < limite) {
-    const possiveis = ativos.filter((ativo) => ativo.precoAtual <= saldoRestante + 0.000001);
-    if (!possiveis.length) break;
-    const escolhido = possiveis.sort((a, b) => b.precoAtual - a.precoAtual || a.ticker.localeCompare(b.ticker))
-      .reduce((menor, atual) => atual.saldoProjetado < menor.saldoProjetado ? atual : menor);
-    escolhido.cotasComprar += 1;
-    escolhido.saldoProjetado += escolhido.precoAtual;
-    saldoRestante -= escolhido.precoAtual;
-    iteracoes += 1;
-  }
-  const lista = ativos.map((ativo) => ({
-    ticker: ativo.ticker,
-    nome: ativo.nome,
-    precoAtual: ativo.precoAtual,
-    cotasComprar: ativo.cotasComprar,
-    totalGasto: Number((ativo.cotasComprar * ativo.precoAtual).toFixed(2)),
-    saldoAntes: Number((ativo.saldoProjetado - ativo.cotasComprar * ativo.precoAtual).toFixed(2)),
-    saldoDepois: Number(ativo.saldoProjetado.toFixed(2)),
-  }));
-  return {
-    lista,
-    totalInvestido: Number((lista.reduce((total, item) => total + item.totalGasto, 0)).toFixed(2)),
-    trocoRestante: Number(Math.max(0, saldoRestante).toFixed(2)),
-  };
-};
 
 export default function InvestirTab({ data = {}, actions = {} }) {
   const {
@@ -1386,7 +1345,7 @@ export default function InvestirTab({ data = {}, actions = {} }) {
               <div>
                 <div className="flex justify-between mb-1.5">
                   <label htmlFor="prazo-simulador" className="text-slate-400">Prazo de Acumulação</label>
-                  <span className="font-bold text-amber-400">{simulacao.prazoAnos} anos</span>
+                  <span className="font-bold text-amber-400">{simulacao.prazoAnos} {simulacao.prazoAnos === 1 ? 'ano' : 'anos'}</span>
                 </div>
                 <div className="flex items-center gap-3">
                   <input
@@ -1453,7 +1412,7 @@ export default function InvestirTab({ data = {}, actions = {} }) {
           </div>
           <div className="rounded-xl border border-amber-500/20 bg-amber-500/5 p-3">
             <p className="text-[10px] uppercase tracking-wide text-slate-400">Prazo Considerado</p>
-            <p className="mt-1 text-sm font-bold text-amber-300">{simulacao.prazoAnos} anos</p>
+            <p className="mt-1 text-sm font-bold text-amber-300">{simulacao.prazoAnos} {simulacao.prazoAnos === 1 ? 'ano' : 'anos'}</p>
           </div>
           <div className="rounded-xl border border-slate-700 bg-slate-950/50 p-3">
             <p className="text-[10px] uppercase tracking-wide text-slate-400">Total do Bolso</p>
@@ -1522,7 +1481,7 @@ export default function InvestirTab({ data = {}, actions = {} }) {
 
           <div className="flex flex-col justify-center rounded-xl border border-emerald-500/20 bg-emerald-500/5 p-4">
             <p className="text-xs text-slate-400">
-              Aporte mensal necessário em {simulacao.prazoAnos} anos
+              Aporte mensal necessário em {simulacao.prazoAnos} {simulacao.prazoAnos === 1 ? 'ano' : 'anos'}
             </p>
             <p className="mt-1 text-2xl font-bold text-emerald-300">
               {formatBRL(simulacao.meta.aporteNecessario)}
