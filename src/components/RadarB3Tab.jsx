@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Edit3, ExternalLink, KeyRound, Plus, RefreshCw, Sparkles } from 'lucide-react';
 import { arredondarBRL, formatBRL, formatarPercentualBR } from '../utils/simulacao';
+import { formatarInputBRL, mascaraMoedaDigitacao, parseInputBRL } from '../utils/bancos';
 
 const FILTROS = [{ id: 'todos', label: 'Todos os Ativos' }, { id: 'fiis', label: 'FIIs' }, { id: 'acoes', label: 'Ações' }, { id: 'exterior', label: 'Exterior / ETFs' }];
 const VAZIO = { ticker: '', tipo: 'fiis', setor: '', preco: '', teto: '', dyAnual: '', vp: '', cotas: '', pm: '' };
@@ -21,7 +22,7 @@ export default function RadarB3Tab({ data = {}, actions = {} }) {
   useEffect(() => { if (!orcamentoEditado) setOrcamento(String(Number(data.aporteDisponivel) || 0)); }, [data.aporteDisponivel, orcamentoEditado]);
   const ordenados = useMemo(() => [...ativos].sort((a, b) => ordem === 'dy' ? (b.dyAnual || 0) - (a.dyAnual || 0) : ordem === 'peso' ? (a.pesoClasse || 0) - (b.pesoClasse || 0) : (b.score || 0) - (a.score || 0)), [ativos, ordem]);
   const escolhidos = useMemo(() => ativos.filter((a) => selecionados.has(a.ticker)), [ativos, selecionados]);
-  const plano = useMemo(() => actions.calcularOrdemEquilibrada?.(escolhidos, Number(orcamento) || 0) || { lista: [], totalInvestido: 0, trocoRestante: Number(orcamento) || 0 }, [actions, escolhidos, orcamento]);
+  const plano = useMemo(() => actions.calcularOrdemEquilibrada?.(escolhidos, parseInputBRL(orcamento)) || { lista: [], totalInvestido: 0, trocoRestante: parseInputBRL(orcamento) }, [actions, escolhidos, orcamento]);
   const alternar = (ticker) => setSelecionados((atual) => { const proximo = new Set(atual); proximo.has(ticker) ? proximo.delete(ticker) : proximo.add(ticker); return proximo; });
   const salvarNovo = (event) => { event.preventDefault(); if (actions.onSalvarAtivo?.(form)) { setForm(VAZIO); setMostrarNovo(false); } };
   const salvarEdicao = (event) => { event.preventDefault(); actions.onSalvarAtivo?.(editando); setEditando(null); };
