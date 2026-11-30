@@ -234,6 +234,7 @@ export default function InvestirTab({ data = {}, actions = {} }) {
   const [aporteDiaInput, setAporteDiaInput] = useState(formatarInputBRL(rebalanceamento.aporteMensal));
   const [modoRebalanceamento, setModoRebalanceamento] = useState('equilibrar');
   const [mensagemRegistro, setMensagemRegistro] = useState('');
+  const [mensagemRobo, setMensagemRobo] = useState('');
   const [metasDraft, setMetasDraft] = useState(rebalanceamento.metas);
   const [erroMetas, setErroMetas] = useState('');
   const [pilarInputs, setPilarInputs] = useState({
@@ -560,15 +561,33 @@ export default function InvestirTab({ data = {}, actions = {} }) {
     setMensagemRegistro('Compras registradas. O troco e as classes sem ativo selecionado foram somados ao Tesouro.');
   };
   const saldoPicpay = Number(dados.contas?.picpayMarcio121?.saldo) || 0;
+  const saldoPicpayJoelia = Number(dados.contas?.picpayJoelia110?.saldo) || 0;
   const saldoNubankMarcio = Number(dados.contas?.nubankMarcio?.saldo) || 0;
   const saldoNubankJoelia = Number(dados.contas?.nubankJoelia?.saldo) || 0;
   const saldoMercadoPago = Number(dados.contas?.mercadoPago?.saldo) || 0;
+  const extrasPessoaisCofrinhos = (Array.isArray(dados.cofrinhosExtras) ? dados.cofrinhosExtras : [])
+    .filter((item) => item?.categoria !== 'doceria' && item?.ativo !== false);
+  const totalCofrinhosPessoais = arredondarBRL(
+    saldoPicpay + saldoPicpayJoelia + saldoNubankMarcio + saldoNubankJoelia + saldoMercadoPago +
+    extrasPessoaisCofrinhos.reduce((soma, item) => soma + (Number(item.saldo) || 0), 0)
+  );
   const regra121CumpridaMes = dados.contas?.picpayMarcio121?.regra121CumpridaMes === true || dados.regra121CumpridaMes === true;
+  const rendimentoExtrasDiario = extrasPessoaisCofrinhos.reduce(
+    (soma, item) => soma + (Number(item.saldo) || 0) * calcularTaxaDiariaCDI(selicAtual, Number(item.percentualCDI) || 100),
+    0
+  );
   const rendimentoDiarioEstimado = saldoPicpay * calcularTaxaDiariaCDI(selicAtual, regra121CumpridaMes ? 121 : 102) +
+    saldoPicpayJoelia * calcularTaxaDiariaCDI(selicAtual, 110) +
     saldoNubankMarcio * calcularTaxaDiariaCDI(selicAtual, 100) +
     saldoNubankJoelia * calcularTaxaDiariaCDI(selicAtual, 100) +
     Math.min(saldoMercadoPago, 20000) * calcularTaxaDiariaCDI(selicAtual, 105) +
-    Math.max(0, saldoMercadoPago - 20000) * calcularTaxaDiariaCDI(selicAtual, 100);
+    Math.max(0, saldoMercadoPago - 20000) * calcularTaxaDiariaCDI(selicAtual, 100) +
+    rendimentoExtrasDiario;
+  const totalGanhosRegistrados = arredondarBRL(
+    extratoRendas
+      .filter((item) => ['rendimento', 'dividendo'].includes(item.tipo))
+      .reduce((soma, item) => soma + (Number(item.valor) || 0), 0)
+  );
   const extratoFiltrado = useMemo(() => extratoRendas.filter((item) => extratoFiltro === 'todos' || (extratoFiltro === 'aportes' ? item.tipo === 'aporte' : ['rendimento', 'dividendo'].includes(item.tipo))), [extratoRendas, extratoFiltro]);
   const aportesLiquidosExtrato = extratoRendas.reduce((soma, item) => soma + (item.tipo === 'retirada' ? -Number(item.valor || 0) : item.tipo === 'aporte' ? Number(item.valor || 0) : 0), 0);
   const baseCarteiraExtrato = Math.max(0, patrimonioPessoal - aportesLiquidosExtrato);
@@ -590,6 +609,112 @@ export default function InvestirTab({ data = {}, actions = {} }) {
       return { nome: graficoModo === 'dia' ? chave.slice(5) : chave, aportado, ganhos, patrimonio: (graficoSaldoModo === 'carteira' ? baseCarteiraExtrato : 0) + aportado + ganhos, registros: registros.length };
     });
   }, [extratoRendas, graficoModo, patrimonioPessoal, graficoSaldoModo, baseCarteiraExtrato]);
+
+  const roboCarteira = useMemo(() => {
+    const nivel = Math.max(1, Math.min(5, Number(nivelRiqueza.nivel) || 1));
+    const trilhas = {
+      1: {
+        titulo: 'Nível 1 • Fundação (A Cara da Riqueza)',
+        metasQtd: { fiis: 2, acoes: 1, exterior: 0 },
+        nucleo: { fiis: ['GARE11', 'MXRF11'], acoes: ['EGIE3'], exterior: [] },
+        proximoPasso: 'Ao atingir o Nível 2 (R$ 10k): sobe para 3 FIIs (+VGIR11) e 2 Ações pagadoras de dividendos (EGIE3 + BBSE3).',
+        sugestoesExpansao: ['VGIR11', 'BBSE3'],
+      },
+      2: {
+        titulo: 'Nível 2 • Aceleração (Base Forte PF)',
+        metasQtd: { fiis: 3, acoes: 2, exterior: 0 },
+        nucleo: { fiis: ['GARE11', 'VGIR11', 'MXRF11'], acoes: ['EGIE3', 'BBSE3'], exterior: [] },
+        proximoPasso: 'Ao atingir o Nível 3 (R$ 20k): entram +2 FIIs de Tijolo (BTLG11, HGLG11), +2 Ações (ITSA3, SAPR3) e Exterior (IVVB11, WRLD11).',
+        sugestoesExpansao: ['BTLG11', 'HGLG11', 'ITSA3', 'SAPR3', 'IVVB11', 'WRLD11'],
+      },
+      3: {
+        titulo: 'Nível 3 • Expansão & Dolarização',
+        metasQtd: { fiis: 5, acoes: 4, exterior: 2 },
+        nucleo: { fiis: ['GARE11', 'VGIR11', 'MXRF11', 'BTLG11', 'HGLG11'], acoes: ['EGIE3', 'BBSE3', 'ITSA3', 'SAPR3'], exterior: ['IVVB11', 'WRLD11'] },
+        proximoPasso: 'Ao atingir o Nível 4 (R$ 50k): diversifique para 6 a 7 FIIs e 6 Ações perenes (XPML11, KNCR11, TAEE11, BBAS3) + Cripto até 5%.',
+        sugestoesExpansao: ['XPML11', 'KNCR11', 'TAEE11', 'BBAS3'],
+      },
+      4: {
+        titulo: 'Nível 4 • Consolidação de Dividendos',
+        metasQtd: { fiis: 7, acoes: 6, exterior: 2 },
+        nucleo: { fiis: ['GARE11', 'VGIR11', 'MXRF11', 'BTLG11', 'HGLG11'], acoes: ['EGIE3', 'BBSE3', 'ITSA3', 'SAPR3'], exterior: ['IVVB11', 'WRLD11'] },
+        proximoPasso: 'Ao atingir o Nível 5 (R$ 150k+): carteira plena com 8 a 10 FIIs, 8 Ações líderes e 3 a 4 ETFs/Stocks globais.',
+        sugestoesExpansao: ['XPML11', 'KNCR11', 'HGRU11', 'TAEE11', 'BBAS3', 'WEGE3'],
+      },
+      5: {
+        titulo: 'Nível 5 • Liberdade & Renda Perene',
+        metasQtd: { fiis: 8, acoes: 8, exterior: 3 },
+        nucleo: { fiis: ['GARE11', 'VGIR11', 'MXRF11', 'BTLG11', 'HGLG11'], acoes: ['EGIE3', 'BBSE3', 'ITSA3', 'SAPR3'], exterior: ['IVVB11', 'WRLD11'] },
+        proximoPasso: 'Foco total em manter pesos equilibrados, aproveitar os maiores descontos do Radar B3 e reinvestir 100% dos proventos.',
+        sugestoesExpansao: ['XPML11', 'KNCR11', 'TAEE11', 'BBAS3', 'WEGE3', 'SCHD'],
+      },
+    };
+    const planoNivel = trilhas[nivel];
+    const analisarClasse = (classeId, rotulo) => {
+      const listaBruta = rebalanceamento.melhoresOportunidades[classeId] || [];
+      const lista = listaBruta.length
+        ? listaBruta
+        : (classeId === 'exterior' && Array.isArray(data.ativosAnalisados) ? data.ativosAnalisados.filter((a) => a.tipo === 'exterior') : []);
+      const metaQtd = modoOportunidadeExtrema && classeId === 'exterior' && planoNivel.metasQtd[classeId] === 0
+        ? 1
+        : planoNivel.metasQtd[classeId];
+      const jaPossui = lista.filter((a) => (Number(a.cotas) || 0) > 0);
+      const totalClasse = jaPossui.reduce((s, a) => s + (Number(a.cotas) || 0) * (Number(a.preco) || 0), 0);
+      const pesoMedio = jaPossui.length > 0 ? totalClasse / Math.max(jaPossui.length, metaQtd || 1) : 0;
+      const nucleoSet = new Set(planoNivel.nucleo[classeId] || []);
+
+      const ranqueados = lista.map((ativo) => {
+        const valorPosicao = (Number(ativo.cotas) || 0) * (Number(ativo.preco) || 0);
+        const margem = Number(ativo.margemSeguranca) || 0;
+        const score = Number(ativo.score) || 0;
+        const dy = Number(ativo.dyAnual) || 0;
+        const noNucleo = nucleoSet.has(ativo.ticker);
+        const faltaNaCarteira = valorPosicao <= 0 && jaPossui.length < metaQtd;
+        const abaixoDoPeso = valorPosicao > 0 && valorPosicao < pesoMedio * 0.9;
+        const pontuacao =
+          score * 0.6 +
+          Math.max(-20, Math.min(40, margem)) * 1.1 +
+          Math.min(15, dy) * 0.6 +
+          (noNucleo ? 14 : 0) +
+          (faltaNaCarteira ? 22 : 0) +
+          (abaixoDoPeso ? 12 : 0);
+
+        let motivo = 'Bom equilíbrio de preço e qualidade';
+        if (faltaNaCarteira && margem > 0) motivo = `Falta no Nível ${nivel} • ${formatarPercentual(margem)} abaixo do teto`;
+        else if (faltaNaCarteira) motivo = `Completa a trilha do Nível ${nivel}`;
+        else if (abaixoDoPeso && margem > 0) motivo = `Abaixo do peso ideal • ${formatarPercentual(margem)} de margem`;
+        else if (margem >= 10) motivo = `Desconto forte no mercado (${formatarPercentual(margem)} vs. teto)`;
+        else if (valorPosicao > 0) motivo = `Equilibra posição atual (${mostrarValor(valorPosicao)})`;
+
+        return { ...ativo, valorPosicao, pontuacao, motivo, faltaNaCarteira, noNucleo };
+      }).sort((a, b) => b.pontuacao - a.pontuacao);
+
+      const aporteClasse = Number(classesPorId[classeId]?.aporteSugerido) || 0;
+      const qtdEscolher = aporteClasse > 0 && metaQtd > 0
+        ? Math.min(ranqueados.length, Math.max(1, Math.min(metaQtd, aporteClasse >= 1500 ? 3 : 2)))
+        : 0;
+      const recomendados = ranqueados.slice(0, qtdEscolher);
+      const faltamNoNivel = Math.max(0, metaQtd - jaPossui.length);
+
+      return { classeId, rotulo, metaQtd, jaPossuiCount: jaPossui.length, faltamNoNivel, aporteClasse, recomendados };
+    };
+
+    const resumoClasses = [
+      analisarClasse('fiis', 'FIIs'),
+      analisarClasse('acoes', 'Ações'),
+      analisarClasse('exterior', 'Exterior'),
+    ];
+    const tickersRecomendados = resumoClasses.flatMap((c) => c.recomendados.map((a) => a.ticker));
+    const existentes = new Set([
+      ...(rebalanceamento.melhoresOportunidades.fiis || []),
+      ...(rebalanceamento.melhoresOportunidades.acoes || []),
+      ...(rebalanceamento.melhoresOportunidades.exterior || []),
+    ].map((a) => a.ticker));
+    const cadastrarNoRadar = planoNivel.sugestoesExpansao.filter((ticker) => !existentes.has(ticker));
+
+    return { nivel, ...planoNivel, resumoClasses, tickersRecomendados, cadastrarNoRadar };
+  }, [nivelRiqueza.nivel, rebalanceamento.melhoresOportunidades, data.ativosAnalisados, classesPorId, modoOportunidadeExtrema, ocultarSaldos]);
+
   return (
     <>
       <section className="space-y-4 rounded-2xl border border-amber-500/25 bg-slate-900/80 p-5 sm:p-6">
@@ -979,38 +1104,117 @@ export default function InvestirTab({ data = {}, actions = {} }) {
           ))}
         </div>
 
-        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+        <div className="space-y-4 rounded-2xl border border-emerald-500/30 bg-gradient-to-br from-emerald-950/40 via-slate-950/80 to-sky-950/30 p-4 sm:p-5">
+          <div className="flex flex-wrap items-start justify-between gap-3">
+            <div>
+              <p className="flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-emerald-300">
+                <Sparkles className="h-4 w-4 text-emerald-400" /> Robô Inteligente da Carteira • {roboCarteira.titulo}
+              </p>
+              <p className="mt-1 text-xs text-slate-300">
+                Cruza o que você já possui, o que falta para blindar o seu nível (A Cara da Riqueza + carteiras previdenciárias/ETFs) e os maiores descontos de hoje no mercado.
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => {
+                if (!roboCarteira.tickersRecomendados.length) return;
+                setAtivosSelecionados(new Set(roboCarteira.tickersRecomendados));
+                setMensagemRobo(`Robô aplicou ${roboCarteira.tickersRecomendados.join(', ')} na Lista de Compras abaixo.`);
+              }}
+              className="cursor-pointer rounded-xl bg-emerald-500 px-3.5 py-2 text-xs font-bold text-slate-950 transition hover:bg-emerald-400"
+            >
+              ⚡ Aplicar Sugestão do Robô
+            </button>
+          </div>
+
+          <div className="grid grid-cols-1 gap-3 md:grid-cols-3">
+            {roboCarteira.resumoClasses.map((classe) => (
+              <div key={classe.classeId} className="rounded-xl border border-slate-800 bg-slate-950/75 p-3">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-xs font-bold text-white">{classe.rotulo}</span>
+                  <span className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${classe.metaQtd === 0 ? 'bg-slate-800 text-slate-400' : classe.faltamNoNivel === 0 ? 'bg-emerald-500/15 text-emerald-300' : 'bg-amber-500/15 text-amber-300'}`}>
+                    {classe.metaQtd === 0 ? 'Próximo nível' : `${classe.jaPossuiCount}/${classe.metaQtd} na carteira`}
+                  </span>
+                </div>
+                {classe.recomendados.length > 0 ? (
+                  <div className="mt-2 space-y-1.5">
+                    {classe.recomendados.map((item) => (
+                      <div key={item.ticker} className="rounded-lg bg-slate-900/90 px-2.5 py-1.5 text-[11px]">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="font-bold text-emerald-300">{item.ticker}</span>
+                          <span className="text-[10px] text-slate-400">Nota {item.score}/100</span>
+                        </div>
+                        <p className="mt-0.5 text-[10px] text-slate-400">{item.motivo}</p>
+                      </div>
+                    ))}
+                  </div>
+                ) : (
+                  <p className="mt-2 text-[10px] text-slate-400">
+                    {classe.classeId === 'exterior' && classe.aporteClasse <= 0
+                      ? 'Aguardando Nível 3 (R$ 20k) ou ativação de Oportunidade Extrema.'
+                      : 'Sem aporte direcionado para esta classe hoje.'}
+                  </p>
+                )}
+              </div>
+            ))}
+          </div>
+
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-800/80 bg-slate-950/60 px-3 py-2 text-[11px] text-slate-300">
+            <span><strong>Evolução por nível:</strong> {roboCarteira.proximoPasso}</span>
+            {roboCarteira.cadastrarNoRadar.length > 0 && (
+              <span className="text-[10px] text-sky-300">Sugestões futuras para o Radar B3: {roboCarteira.cadastrarNoRadar.join(', ')}</span>
+            )}
+          </div>
+          {mensagemRobo && <p className="text-xs font-semibold text-emerald-300">{mensagemRobo}</p>}
+        </div>
+
+        <div className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3">
           {[
             { id: 'fiis', title: 'Escolher FIIs para o aporte' },
             { id: 'acoes', title: 'Escolher Ações para o aporte' },
             { id: 'exterior', title: 'Escolher Exterior para o aporte' },
-          ].map((grupo) => (
-            <div key={grupo.id} className="space-y-2 rounded-xl border border-amber-500/20 bg-amber-500/5 p-3.5">
-              <p className="flex items-center gap-2 text-xs font-semibold text-amber-200">
-                <Sparkles className="h-4 w-4 text-amber-400" /> {grupo.title}
-              </p>
-              {(rebalanceamento.melhoresOportunidades[grupo.id] || (grupo.id === 'exterior' ? (data.ativosAnalisados || []).filter((ativo) => ativo.tipo === 'exterior') : [])).map((ativo) => (
-                <label key={ativo.ticker} className="flex cursor-pointer items-center justify-between gap-3 rounded-lg bg-slate-950/60 p-2.5">
-                  <span className="flex min-w-0 items-center gap-2">
-                    <input
-                      type="checkbox"
-                      checked={ativosSelecionados.has(ativo.ticker)}
-                      onChange={() => alternarAtivo(ativo.ticker)}
-                      className="accent-emerald-500"
-                    />
-                    <span className="min-w-0">
-                      <span className="block truncate text-xs font-bold text-white">{ativo.ticker}</span>
-                      <span className="block text-[10px] text-slate-500">
-                        Margem vs. teto {formatarPercentual(ativo.margemSeguranca)} • Nota {ativo.score}/100
+          ].map((grupo) => {
+            const listaGrupo = (rebalanceamento.melhoresOportunidades[grupo.id]?.length
+              ? rebalanceamento.melhoresOportunidades[grupo.id]
+              : (grupo.id === 'exterior' ? (data.ativosAnalisados || []).filter((ativo) => ativo.tipo === 'exterior') : []));
+            return (
+              <div key={grupo.id} className="space-y-2 rounded-xl border border-amber-500/20 bg-amber-500/5 p-3.5">
+                <p className="flex items-center gap-2 text-xs font-semibold text-amber-200">
+                  <Sparkles className="h-4 w-4 text-amber-400" /> {grupo.title}
+                </p>
+                {grupo.id === 'exterior' && (classesPorId.exterior?.aporteSugerido || 0) <= 0 && (
+                  <p className="rounded-lg border border-sky-500/25 bg-sky-500/10 p-2 text-[10px] text-sky-200">
+                    No Nível {nivelRiqueza.nivel}, a meta de Exterior é 0% (entra no Nível 3 — R$ 20k). Ative <strong>Oportunidade Extrema</strong> acima para alocar em ETFs globais hoje.
+                  </p>
+                )}
+                {listaGrupo.length === 0 ? (
+                  <p className="rounded-lg bg-slate-950/60 p-2.5 text-[11px] text-slate-400">Nenhum ativo cadastrado nesta classe no Radar B3.</p>
+                ) : listaGrupo.map((ativo) => (
+                  <label key={ativo.ticker} className="flex cursor-pointer items-center justify-between gap-3 rounded-lg bg-slate-950/60 p-2.5">
+                    <span className="flex min-w-0 items-center gap-2">
+                      <input
+                        type="checkbox"
+                        checked={ativosSelecionados.has(ativo.ticker)}
+                        onChange={() => alternarAtivo(ativo.ticker)}
+                        className="accent-emerald-500"
+                      />
+                      <span className="min-w-0">
+                        <span className="block truncate text-xs font-bold text-white">
+                          {ativo.ticker} {Number(ativo.cotas) > 0 ? <span className="ml-1 text-[10px] font-normal text-emerald-400">({ativo.cotas} cotas)</span> : null}
+                        </span>
+                        <span className="block text-[10px] text-slate-500">
+                          Margem vs. teto {formatarPercentual(ativo.margemSeguranca)} • Nota {ativo.score}/100
+                        </span>
                       </span>
                     </span>
-                  </span>
-                  <span className="shrink-0 text-xs font-semibold text-amber-300">{formatBRL(ativo.preco)}</span>
-                </label>
-              ))}
-            </div>
-          ))}
+                    <span className="shrink-0 text-xs font-semibold text-amber-300">{formatBRL(ativo.preco)}</span>
+                  </label>
+                ))}
+              </div>
+            );
+          })}
         </div>
+
 
         <div className="space-y-3 rounded-xl border border-slate-800 bg-slate-950/50 p-4">
           <div className="flex flex-wrap items-center justify-between gap-2">
@@ -1076,9 +1280,43 @@ export default function InvestirTab({ data = {}, actions = {} }) {
       </section>
 
       <section className="space-y-5 rounded-2xl border border-sky-500/25 bg-slate-900/80 p-5 sm:p-6">
-        <div className="flex flex-wrap gap-2"><button type="button" onClick={() => setGraficoSaldoModo('carteira')} className={`rounded-lg px-2 py-1 text-[10px] ${graficoSaldoModo === 'carteira' ? 'bg-sky-400 text-slate-950' : 'border border-slate-700 text-slate-300'}`}>Com saldo já aplicado</button><button type="button" onClick={() => setGraficoSaldoModo('novos')} className={`rounded-lg px-2 py-1 text-[10px] ${graficoSaldoModo === 'novos' ? 'bg-sky-400 text-slate-950' : 'border border-slate-700 text-slate-300'}`}>Somente novos lançamentos</button></div>
-        <div className="flex flex-wrap items-center justify-between gap-3"><div><h3 className="text-base font-bold text-white">Extrato de Rendas & Evolução Diária</h3><p className="mt-1 text-xs text-slate-400">Rendimento diário estimado: {mostrarValor(rendimentoDiarioEstimado)} • projeção mensal: {mostrarValor(rendimentoDiarioEstimado * 21)}</p></div><div className="flex gap-2"><button type="button" onClick={() => setGraficoModo('dia')} className={`rounded-lg px-2 py-1 text-[10px] ${graficoModo === 'dia' ? 'bg-sky-400 text-slate-950' : 'border border-slate-700 text-slate-300'}`}>Dia a Dia (Últimos 30 dias)</button><button type="button" onClick={() => setGraficoModo('mes')} className={`rounded-lg px-2 py-1 text-[10px] ${graficoModo === 'mes' ? 'bg-sky-400 text-slate-950' : 'border border-slate-700 text-slate-300'}`}>Mês a Mês (Últimos 12 meses)</button></div></div>
-        <div className="h-64 w-full min-w-0"><ResponsiveContainer width="100%" height={256} minWidth={0}><AreaChart data={graficoEvolucao}><CartesianGrid stroke="#1e293b" strokeDasharray="3 3" /><XAxis dataKey="nome" stroke="#64748b" fontSize={10} /><YAxis stroke="#64748b" fontSize={10} tickFormatter={(valor) => ocultarSaldos ? '•••' : Math.abs(Number(valor)) < 1000 ? `R$ ${Math.round(Number(valor))}` : `R$ ${(Number(valor) / 1000).toLocaleString('pt-BR', { minimumFractionDigits: 1, maximumFractionDigits: 1 })}k`} /><Tooltip formatter={(valor) => ocultarSaldos ? 'R$ •••••' : formatBRL(valor)} /><Legend /><Area type="monotone" dataKey="aportado" name="Aportado (Do Bolso)" stroke="#EAB308" fill="transparent" isAnimationActive={false} /><Area type="monotone" dataKey="ganhos" name="Rendimentos + Crescimento" stroke="#38BDF8" fill="#38BDF8" fillOpacity={0.15} isAnimationActive={false} /></AreaChart></ResponsiveContainer></div>
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h3 className="text-base font-bold text-white">Extrato de Rendas & Evolução Diária</h3>
+            <p className="mt-1 text-xs text-slate-400">
+              Motor CDI 252 dias úteis ativo • última marcação: {dados.ultimaAtualizacaoCDI || 'hoje'} (credita automaticamente na virada de cada dia útil).
+            </p>
+          </div>
+          <div className="flex flex-wrap gap-2">
+            <button type="button" onClick={() => setGraficoSaldoModo('carteira')} className={`cursor-pointer rounded-lg px-2.5 py-1.5 text-[11px] font-semibold ${graficoSaldoModo === 'carteira' ? 'bg-emerald-500 text-slate-950' : 'border border-slate-700 text-slate-300'}`}>Com saldo já aplicado</button>
+            <button type="button" onClick={() => setGraficoSaldoModo('novos')} className={`cursor-pointer rounded-lg px-2.5 py-1.5 text-[11px] font-semibold ${graficoSaldoModo === 'novos' ? 'bg-sky-400 text-slate-950' : 'border border-slate-700 text-slate-300'}`}>Somente novos lançamentos</button>
+            <button type="button" onClick={() => setGraficoModo('dia')} className={`cursor-pointer rounded-lg px-2.5 py-1.5 text-[11px] ${graficoModo === 'dia' ? 'bg-sky-400 text-slate-950' : 'border border-slate-700 text-slate-300'}`}>30 dias</button>
+            <button type="button" onClick={() => setGraficoModo('mes')} className={`cursor-pointer rounded-lg px-2.5 py-1.5 text-[11px] ${graficoModo === 'mes' ? 'bg-sky-400 text-slate-950' : 'border border-slate-700 text-slate-300'}`}>12 meses</button>
+          </div>
+        </div>
+        <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+          <div className="rounded-xl border border-emerald-500/25 bg-emerald-500/10 p-3.5">
+            <p className="text-[10px] uppercase tracking-wide text-emerald-300">Saldo Aplicado Hoje</p>
+            <p className="mt-1 text-lg font-black text-white">{mostrarValor(patrimonioPessoal)}</p>
+            <p className="mt-0.5 text-[10px] text-slate-300">Cofrinhos: {mostrarValor(totalCofrinhosPessoais)}</p>
+          </div>
+          <div className="rounded-xl border border-sky-500/25 bg-slate-950/70 p-3.5">
+            <p className="text-[10px] uppercase tracking-wide text-sky-300">Rendimento Cofrinhos / Dia</p>
+            <p className="mt-1 text-lg font-bold text-sky-300">{mostrarValor(rendimentoDiarioEstimado)}</p>
+            <p className="mt-0.5 text-[10px] text-slate-400">Estimado por dia útil (Selic {formatarPercentual(selicAtual)})</p>
+          </div>
+          <div className="rounded-xl border border-amber-500/25 bg-slate-950/70 p-3.5">
+            <p className="text-[10px] uppercase tracking-wide text-amber-300">Projeção Cofrinhos / Mês</p>
+            <p className="mt-1 text-lg font-bold text-amber-300">{mostrarValor(rendimentoDiarioEstimado * 21)}</p>
+            <p className="mt-0.5 text-[10px] text-slate-400">Em 12 meses: ~{mostrarValor(rendimentoDiarioEstimado * 252)}</p>
+          </div>
+          <div className="rounded-xl border border-slate-800 bg-slate-950/70 p-3.5">
+            <p className="text-[10px] uppercase tracking-wide text-slate-400">Ganhos no Extrato</p>
+            <p className="mt-1 text-lg font-bold text-emerald-300">{mostrarValor(totalGanhosRegistrados)}</p>
+            <p className="mt-0.5 text-[10px] text-slate-400">{extratoRendas.length} lançamento(s) registrado(s)</p>
+          </div>
+        </div>
+        <div className="h-64 w-full min-w-0"><ResponsiveContainer width="100%" height={256} minWidth={0}><AreaChart data={graficoEvolucao}><CartesianGrid stroke="#1e293b" strokeDasharray="3 3" /><XAxis dataKey="nome" stroke="#64748b" fontSize={10} /><YAxis stroke="#64748b" fontSize={10} tickFormatter={(valor) => ocultarSaldos ? '•••' : Math.abs(Number(valor)) < 1000 ? `R$ ${Math.round(Number(valor))}` : `R$ ${(Number(valor) / 1000).toLocaleString('pt-BR', { minimumFractionDigits: 1, maximumFractionDigits: 1 })}k`} /><Tooltip formatter={(valor) => ocultarSaldos ? 'R$ •••••' : formatBRL(valor)} /><Legend /><Area type="monotone" dataKey="patrimonio" name={graficoSaldoModo === 'carteira' ? 'Saldo Total (c/ Carteira)' : 'Evolução dos Lançamentos'} stroke="#10B981" strokeWidth={2.5} fill="#10B981" fillOpacity={0.18} isAnimationActive={false} /><Area type="monotone" dataKey="aportado" name="Aportado (Do Bolso)" stroke="#EAB308" fill="transparent" isAnimationActive={false} /><Area type="monotone" dataKey="ganhos" name="Rendimentos + Crescimento" stroke="#38BDF8" fill="#38BDF8" fillOpacity={0.15} isAnimationActive={false} /></AreaChart></ResponsiveContainer></div>
         <form className="grid grid-cols-2 gap-2 sm:grid-cols-5" onSubmit={(event) => { event.preventDefault(); if (onAdicionarExtratoRenda({ ...lancamento, valor: Number(lancamento.valor) })) setLancamento({ ...lancamento, valor: '', observacao: '' }); }}><select value={lancamento.tipo} onChange={(event) => setLancamento((atual) => ({ ...atual, tipo: event.target.value }))} className="rounded-lg border border-slate-700 bg-slate-950 px-2 py-2 text-xs text-white"><option value="aporte">Aporte</option><option value="dividendo">Dividendo</option><option value="rendimento">Rendimento</option></select><input value={lancamento.origem} onChange={(event) => setLancamento((atual) => ({ ...atual, origem: event.target.value }))} placeholder="Origem" className="rounded-lg border border-slate-700 bg-slate-950 px-2 py-2 text-xs text-white" /><input type="number" min="0.01" step="0.01" value={lancamento.valor} onChange={(event) => setLancamento((atual) => ({ ...atual, valor: event.target.value }))} placeholder="Valor R$" className="rounded-lg border border-slate-700 bg-slate-950 px-2 py-2 text-xs text-white" /><input value={lancamento.observacao} onChange={(event) => setLancamento((atual) => ({ ...atual, observacao: event.target.value }))} placeholder="Observação" className="rounded-lg border border-slate-700 bg-slate-950 px-2 py-2 text-xs text-white" /><button type="submit" className="rounded-lg bg-sky-400 px-3 py-2 text-xs font-bold text-slate-950">+ Lançar</button></form>
         <div className="flex gap-2"><select value={extratoFiltro} onChange={(event) => setExtratoFiltro(event.target.value)} className="rounded-lg border border-slate-700 bg-slate-950 px-2 py-2 text-xs text-white"><option value="todos">Todos</option><option value="aportes">Aportes</option><option value="ganhos">Rendimentos & Dividendos</option></select></div>
         <div className="space-y-2">{extratoFiltrado.slice(0, 20).map((item) => <div key={item.id} className="flex items-center justify-between gap-3 rounded-lg border border-slate-800 px-3 py-2 text-xs"><span className="text-slate-300">{item.data} • {item.tipo} • {item.origem}</span><span className="flex items-center gap-2 font-bold text-emerald-300">{mostrarValor(item.valor)}<button type="button" onClick={() => onRemoverExtratoRenda(item.id)} className="text-rose-300">Excluir</button></span></div>)}</div>
@@ -1090,9 +1328,27 @@ export default function InvestirTab({ data = {}, actions = {} }) {
           <h3 className="text-base font-bold text-white">Simulador de Renda Futura (Poder de Compra Real)</h3>
         </div>
         <div className="mb-4 flex flex-wrap gap-2">
-          <button type="button" onClick={() => setSimulacaoModo('carteira')} className={`rounded-lg px-3 py-2 text-xs font-semibold ${simulacaoModo === 'carteira' ? 'bg-emerald-500 text-slate-950' : 'border border-slate-700 text-slate-300'}`}>Com carteira atual</button>
-          <button type="button" onClick={() => setSimulacaoModo('novos')} className={`rounded-lg px-3 py-2 text-xs font-semibold ${simulacaoModo === 'novos' ? 'bg-emerald-500 text-slate-950' : 'border border-slate-700 text-slate-300'}`}>Apenas novos aportes (do zero)</button>
+          <button type="button" onClick={() => setSimulacaoModo('carteira')} className={`cursor-pointer rounded-lg px-3 py-2 text-xs font-semibold ${simulacaoModo === 'carteira' ? 'bg-emerald-500 text-slate-950' : 'border border-slate-700 text-slate-300'}`}>Com carteira atual</button>
+          <button type="button" onClick={() => setSimulacaoModo('novos')} className={`cursor-pointer rounded-lg px-3 py-2 text-xs font-semibold ${simulacaoModo === 'novos' ? 'bg-emerald-500 text-slate-950' : 'border border-slate-700 text-slate-300'}`}>Apenas novos aportes (do zero)</button>
         </div>
+        <div className="mb-5 grid grid-cols-1 gap-3 sm:grid-cols-3">
+          <div className="rounded-xl border border-emerald-500/25 bg-emerald-500/10 p-3.5">
+            <p className="text-[10px] uppercase tracking-wide text-emerald-300">Saldo Inicial na Simulação</p>
+            <p className="mt-1 text-xl font-black text-white">{mostrarValor(simulacaoModo === 'carteira' ? patrimonioPessoal : 0)}</p>
+            <p className="mt-0.5 text-[10px] text-slate-300">{simulacaoModo === 'carteira' ? 'Sua carteira + cofrinhos hoje' : 'Simulando partindo do zero'}</p>
+          </div>
+          <div className="rounded-xl border border-sky-500/25 bg-slate-950/70 p-3.5">
+            <p className="text-[10px] uppercase tracking-wide text-sky-300">Rendimento Atual (Cofrinhos)</p>
+            <p className="mt-1 text-xl font-bold text-sky-300">{mostrarValor(rendimentoDiarioEstimado * 21)}<span className="text-xs font-normal text-slate-400">/mês</span></p>
+            <p className="mt-0.5 text-[10px] text-slate-400">{mostrarValor(rendimentoDiarioEstimado)}/dia útil • estimado no CDI</p>
+          </div>
+          <div className="rounded-xl border border-amber-500/25 bg-slate-950/70 p-3.5">
+            <p className="text-[10px] uppercase tracking-wide text-amber-300">Total Investido ({simulacao.prazoAnos}a)</p>
+            <p className="mt-1 text-xl font-bold text-amber-300">{formatBRL(simulacao.totalAportado)}</p>
+            <p className="mt-0.5 text-[10px] text-slate-400">Base hoje + {simulacao.prazoAnos * 12} aportes de {formatBRL(simulacao.aporteMensal)}</p>
+          </div>
+        </div>
+
 
         <div className="grid grid-cols-1 lg:grid-cols-3 gap-6 items-center">
           <div className="space-y-5">

@@ -497,19 +497,27 @@ const INITIAL_ATIVOS = [
   { ticker: 'EGIE3', tipo: 'acoes', setor: 'Energia', cotas: 0, pm: 0, preco: 38.90, variacao: -0.40, vp: 0, dyAnual: 7.4, teto: 43.00 },
   { ticker: 'ITSA3', tipo: 'acoes', setor: 'Bancos', cotas: 0, pm: 0, preco: 9.45, variacao: 0.53, vp: 0, dyAnual: 8.9, teto: 10.80 },
   { ticker: 'SAPR3', tipo: 'acoes', setor: 'Saneamento', cotas: 0, pm: 0, preco: 5.80, variacao: 0.18, vp: 0, dyAnual: 7.8, teto: 6.50 },
-  { ticker: 'IVVB11', tipo: 'exterior', setor: 'ETF Exterior', cotas: 0, pm: 0, preco: 300, variacao: 0, vp: 0, dyAnual: 0, teto: 330 },
+  { ticker: 'IVVB11', tipo: 'exterior', setor: 'ETF S&P 500 (EUA)', cotas: 0, pm: 0, preco: 350, variacao: 0, vp: 0, dyAnual: 0, teto: 390 },
+  { ticker: 'WRLD11', tipo: 'exterior', setor: 'ETF Global (Mundo)', cotas: 0, pm: 0, preco: 120, variacao: 0, vp: 0, dyAnual: 0, teto: 135 },
 ];
 
-const normalizarAtivos = (valor) => (Array.isArray(valor) ? valor : INITIAL_ATIVOS)
-  .filter((ativo) => ativo && typeof ativo === 'object')
-  .map((ativo) => ({
-    ...ativo,
-    ticker: String(ativo.ticker || ''),
-    tipo: ['fiis', 'acoes', 'exterior'].includes(ativo.tipo) ? ativo.tipo : 'fiis',
-    cotas: Math.max(0, Number(ativo.cotas) || 0),
-    pm: Math.max(0, Number(ativo.pm) || 0),
-    preco: Math.max(0, Number(ativo.preco) || 0),
-  }));
+const normalizarAtivos = (valor) => {
+  const lista = (Array.isArray(valor) ? valor : INITIAL_ATIVOS)
+    .filter((ativo) => ativo && typeof ativo === 'object')
+    .map((ativo) => ({
+      ...ativo,
+      ticker: String(ativo.ticker || ''),
+      tipo: ['fiis', 'acoes', 'exterior'].includes(ativo.tipo) ? ativo.tipo : 'fiis',
+      cotas: Math.max(0, Number(ativo.cotas) || 0),
+      pm: Math.max(0, Number(ativo.pm) || 0),
+      preco: Math.max(0, Number(ativo.preco) || 0),
+    }));
+  if (!lista.some((ativo) => ativo.tipo === 'exterior')) {
+    lista.push(...INITIAL_ATIVOS.filter((ativo) => ativo.tipo === 'exterior'));
+  }
+  return lista;
+};
+
 
 const MENU_ITENS = [
   { id: 'inicio', label: 'Início', titulo: 'Visão Geral', icon: Home },
@@ -1260,7 +1268,11 @@ export default function App() {
         acoes: ativosAnalisados
           .filter((ativo) => ativo.tipo === 'acoes')
           .sort((a, b) => (Number(b.margemSeguranca) || 0) - (Number(a.margemSeguranca) || 0)),
+        exterior: ativosAnalisados
+          .filter((ativo) => ativo.tipo === 'exterior')
+          .sort((a, b) => (Number(b.margemSeguranca) || 0) - (Number(a.margemSeguranca) || 0)),
       },
+
     };
   }, [
     aporteDoDia,
