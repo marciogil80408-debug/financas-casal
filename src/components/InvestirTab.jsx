@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { Activity, Globe, Lock, Plus, Save, ShoppingCart, Sliders, Sparkles, Target, Unlock } from 'lucide-react';
 import {
   Area, AreaChart, Cell, CartesianGrid, Legend, Pie, PieChart,
@@ -38,11 +38,12 @@ const SimulacaoTooltip = ({ active, payload }) => {
 };
 
 function SimulacaoChart({ serieAnual }) {
-  const anoFinal = serieAnual[serieAnual.length - 1]?.ano ?? 0;
+  const serieSegura = Array.isArray(serieAnual) ? serieAnual.filter((ponto) => ponto && typeof ponto === 'object') : [];
+  const anoFinal = Number(serieSegura[serieSegura.length - 1]?.ano) || 0;
 
   return (
     <ResponsiveContainer width="100%" height="100%" debounce={80}>
-      <AreaChart data={serieAnual} margin={{ top: 8, right: 8, left: 0, bottom: 4 }}>
+      <AreaChart data={serieSegura} margin={{ top: 8, right: 8, left: 0, bottom: 4 }}>
         <defs>
           <linearGradient id="corPatrimonio" x1="0" y1="0" x2="0" y2="1">
             <stop offset="5%" stopColor="#10B981" stopOpacity={0.45} />
@@ -54,7 +55,7 @@ function SimulacaoChart({ serieAnual }) {
           dataKey="ano"
           type="number"
           domain={[0, anoFinal]}
-          ticks={serieAnual.map((ponto) => ponto.ano)}
+          ticks={serieSegura.map((ponto) => Number(ponto.ano) || 0)}
           tickFormatter={(ano) => `${ano}a`}
           interval="preserveStartEnd"
           minTickGap={16}
@@ -103,51 +104,70 @@ function SimulacaoChart({ serieAnual }) {
   );
 }
 
-export default function InvestirTab({ data, actions }) {
+export default function InvestirTab({ data = {}, actions = {} }) {
   const {
-    dados,
-    patrimonioPessoal,
-    nivelRiqueza,
-    modoLivreInvestimentos,
-    exteriorSaldo,
-    criptoSaldo,
-    criptoValorMercado,
-    criptos = [],
-    extratoRendas = [],
-    ocultarSaldos = true,
-    modoOportunidadeExtrema = false,
-    selicAtual,
-    ipca12m,
-    fiisValorMercado,
-    acoesValorMercado,
-    alocacaoData,
-    simulacao,
-    aporteSimulador,
-    prazoSimulador,
-    tipoMeta,
-    valorMeta,
-    rebalanceamento,
+    dados: dadosBrutos = {},
+    patrimonioPessoal: patrimonioBruto = 0,
+    nivelRiqueza: nivelBruto = {},
+    modoLivreInvestimentos: modoLivreBruto = false,
+    exteriorSaldo: exteriorBruto = 0,
+    criptoSaldo: criptoBruto = 0,
+    criptoValorMercado: criptoMercadoBruto = 0,
+    criptos: criptosBrutos = [],
+    extratoRendas: extratoBruto = [],
+    ocultarSaldos: ocultarBruto = true,
+    modoOportunidadeExtrema: modoExtremoBruto = false,
+    selicAtual: selicBruta = 0,
+    ipca12m: ipcaBruto = 0,
+    fiisValorMercado: fiisBruto = 0,
+    acoesValorMercado: acoesBruto = 0,
+    alocacaoData: alocacaoBruta = [],
+    simulacao: simulacaoBruta = {},
+    aporteSimulador: aporteBruto = 0,
+    prazoSimulador: prazoBruto = 0,
+    tipoMeta: tipoMetaBruto = 'rendaVitalicia',
+    valorMeta: valorMetaBruto = 0,
+    rebalanceamento: rebalanceamentoBruto = {},
   } = data;
+  const dados = dadosBrutos && typeof dadosBrutos === 'object' ? dadosBrutos : {};
+  const modoLivreInvestimentos = modoLivreBruto === true;
+  const ocultarSaldos = ocultarBruto !== false;
+  const modoOportunidadeExtrema = modoExtremoBruto === true;
+  const aporteSimulador = Number.isFinite(Number(aporteBruto)) ? Number(aporteBruto) : 0;
+  const prazoSimulador = Number.isFinite(Number(prazoBruto)) ? Number(prazoBruto) : 0;
+  const tipoMeta = typeof tipoMetaBruto === 'string' ? tipoMetaBruto : 'rendaVitalicia';
+  const valorMeta = Number.isFinite(Number(valorMetaBruto)) ? Number(valorMetaBruto) : 0;
+  const exteriorSaldo = Number.isFinite(Number(exteriorBruto)) ? Number(exteriorBruto) : 0;
+  const criptoSaldo = Number.isFinite(Number(criptoBruto)) ? Number(criptoBruto) : 0;
+  const criptoValorMercado = Number.isFinite(Number(criptoMercadoBruto)) ? Number(criptoMercadoBruto) : 0;
+  const selicAtual = Number.isFinite(Number(selicBruta)) ? Number(selicBruta) : 0;
+  const ipca12m = Number.isFinite(Number(ipcaBruto)) ? Number(ipcaBruto) : 0;
+  const fiisValorMercado = Number.isFinite(Number(fiisBruto)) ? Number(fiisBruto) : 0;
+  const acoesValorMercado = Number.isFinite(Number(acoesBruto)) ? Number(acoesBruto) : 0;
+  const alocacaoData = Array.isArray(alocacaoBruta) ? alocacaoBruta.filter((item) => item && typeof item === 'object') : [];
+  const patrimonioPessoal = Number.isFinite(Number(patrimonioBruto)) ? Number(patrimonioBruto) : 0;
+  const nivelRiqueza = nivelBruto && typeof nivelBruto === 'object' ? {
+    nivel: Number(nivelBruto.nivel) || 1, nome: String(nivelBruto.nome || 'Construção'), marco: String(nivelBruto.marco || ''),
+    percentualProgresso: Number(nivelBruto.percentualProgresso) || 0, faltante: Number(nivelBruto.faltante) || 0, proximoDesbloqueio: String(nivelBruto.proximoDesbloqueio || ''),
+  } : { nivel: 1, nome: 'Construção', marco: '', percentualProgresso: 0, faltante: 0, proximoDesbloqueio: '' };
+  const simulacao = simulacaoBruta && typeof simulacaoBruta === 'object' ? { ...simulacaoBruta, patrimonioFinal: Number(simulacaoBruta.patrimonioFinal) || 0, jurosAcumulados: Number(simulacaoBruta.jurosAcumulados) || 0, aporteMensal: Number(simulacaoBruta.aporteMensal) || 0, prazoAnos: Number(simulacaoBruta.prazoAnos) || 0, totalAportado: Number(simulacaoBruta.totalAportado) || 0, rendaVitaliciaMensal: Number(simulacaoBruta.rendaVitaliciaMensal) || 0, rendaMaisMensal: Number(simulacaoBruta.rendaMaisMensal) || 0, serieAnual: Array.isArray(simulacaoBruta.serieAnual) ? simulacaoBruta.serieAnual : [], meta: simulacaoBruta.meta && typeof simulacaoBruta.meta === 'object' ? { patrimonioAlvo: Number(simulacaoBruta.meta.patrimonioAlvo) || 0, aporteNecessario: Number(simulacaoBruta.meta.aporteNecessario) || 0, prazoComAporteAtual: String(simulacaoBruta.meta.prazoComAporteAtual || '') } : { patrimonioAlvo: 0, aporteNecessario: 0, prazoComAporteAtual: '' } } : { patrimonioFinal: 0, jurosAcumulados: 0, aporteMensal: 0, prazoAnos: 0, totalAportado: 0, rendaVitaliciaMensal: 0, rendaMaisMensal: 0, serieAnual: [], meta: { patrimonioAlvo: 0, aporteNecessario: 0, prazoComAporteAtual: '' } };
+  const criptos = Array.isArray(criptosBrutos) ? criptosBrutos.filter((item) => item && typeof item === 'object').map((item) => ({ ...item, quantidade: Number(item.quantidade) || 0, precoMedio: Number(item.precoMedio) || 0, totalInvestido: Number(item.totalInvestido) || 0, precoAtual: Number(item.precoAtual) || 0 })) : [];
+  const extratoRendas = Array.isArray(extratoBruto) ? extratoBruto.filter((item) => item && typeof item === 'object').map((item) => ({ ...item, valor: Number(item.valor) || 0 })) : [];
+  const classesPadrao = ['tesouro', 'fiis', 'acoes', 'exterior', 'cripto'].map((id) => ({ id, nome: id, metaPercentual: 0, valorAtual: 0, percentualAtual: 0, aporteSugerido: 0, ativa: false, nivelDesbloqueio: 1 }));
+  const rebalanceamento = rebalanceamentoBruto && typeof rebalanceamentoBruto === 'object' ? {
+    aporteMensal: Number(rebalanceamentoBruto.aporteMensal) || 0,
+    metas: rebalanceamentoBruto.metas && typeof rebalanceamentoBruto.metas === 'object' ? { tesouro: Number(rebalanceamentoBruto.metas.tesouro) || 0, fiis: Number(rebalanceamentoBruto.metas.fiis) || 0, acoes: Number(rebalanceamentoBruto.metas.acoes) || 0, exterior: Number(rebalanceamentoBruto.metas.exterior) || 0, cripto: Number(rebalanceamentoBruto.metas.cripto) || 0 } : { tesouro: 50, fiis: 50, acoes: 0, exterior: 0, cripto: 0 },
+    classes: Array.isArray(rebalanceamentoBruto.classes) ? rebalanceamentoBruto.classes.filter((item) => item && typeof item === 'object') : classesPadrao,
+    melhoresOportunidades: { fiis: Array.isArray(rebalanceamentoBruto.melhoresOportunidades?.fiis) ? rebalanceamentoBruto.melhoresOportunidades.fiis.filter(Boolean) : [], acoes: Array.isArray(rebalanceamentoBruto.melhoresOportunidades?.acoes) ? rebalanceamentoBruto.melhoresOportunidades.acoes.filter(Boolean) : [] },
+  } : { aporteMensal: 0, metas: { tesouro: 50, fiis: 50, acoes: 0, exterior: 0, cripto: 0 }, classes: classesPadrao, melhoresOportunidades: { fiis: [], acoes: [] } };
+  const noop = () => {};
   const {
-    onAbrirAporte,
-    setAporteSimulador,
-    setPrazoSimulador,
-    setTipoMeta,
-    setValorMeta,
-    onAporteDiaChange,
-    onSalvarAportePadrao,
-    onSalvarMetasAlocacao,
-    onRegistrarCompras,
-    onAtualizarSaldoPilar,
-    onAtualizarTaxaEconomica,
-    onAtualizarModoLivre,
-    onAtualizarModoOportunidadeExtrema,
-    onSincronizarMetasNivel,
-    onSalvarCriptos,
-    onAtualizarCotacoesCripto,
-    onAdicionarExtratoRenda,
-    onRemoverExtratoRenda,
-  } = actions;
+    onAbrirAporte = noop, setAporteSimulador = noop, setPrazoSimulador = noop, setTipoMeta = noop, setValorMeta = noop,
+    onAporteDiaChange = noop, onSalvarAportePadrao = () => false, onSalvarMetasAlocacao = () => false, onRegistrarCompras = noop,
+    onAtualizarSaldoPilar = noop, onAtualizarTaxaEconomica = noop, onAtualizarModoLivre = noop, onAtualizarModoOportunidadeExtrema = noop,
+    onSincronizarMetasNivel = noop, onSalvarCriptos = noop, onAtualizarCotacoesCripto = noop, onAdicionarExtratoRenda = () => false,
+    onRemoverExtratoRenda = noop,
+  } = actions || {};
   const [aporteDiaInput, setAporteDiaInput] = useState(String(rebalanceamento.aporteMensal));
   const [modoRebalanceamento, setModoRebalanceamento] = useState('equilibrar');
   const [mensagemRegistro, setMensagemRegistro] = useState('');

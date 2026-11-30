@@ -51,7 +51,7 @@ const loadLocalState = () => {
 
   return {
     dados: normalizarDados(load(LOCAL_DATA_KEY, INITIAL_DATA)),
-    ativos: load(LOCAL_ASSETS_KEY, INITIAL_ATIVOS),
+    ativos: normalizarAtivos(load(LOCAL_ASSETS_KEY, INITIAL_ATIVOS)),
   };
 };
 
@@ -472,6 +472,17 @@ const INITIAL_ATIVOS = [
   { ticker: 'SAPR3', tipo: 'acoes', setor: 'Saneamento', cotas: 0, pm: 0, preco: 5.80, variacao: 0.18, vp: 0, dyAnual: 7.8, teto: 6.50 },
 ];
 
+const normalizarAtivos = (valor) => (Array.isArray(valor) ? valor : INITIAL_ATIVOS)
+  .filter((ativo) => ativo && typeof ativo === 'object')
+  .map((ativo) => ({
+    ...ativo,
+    ticker: String(ativo.ticker || ''),
+    tipo: ativo.tipo === 'acoes' ? 'acoes' : 'fiis',
+    cotas: Math.max(0, Number(ativo.cotas) || 0),
+    pm: Math.max(0, Number(ativo.pm) || 0),
+    preco: Math.max(0, Number(ativo.preco) || 0),
+  }));
+
 const MENU_ITENS = [
   { id: 'inicio', label: 'Início', titulo: 'Visão Geral', icon: Home },
   { id: 'cartoes', label: 'Cartões', titulo: 'Meus 4 Cartões', icon: CreditCard },
@@ -658,7 +669,7 @@ export default function App() {
       };
       const localSalvo = saveLocalState(estado);
       setDados(estado.dados);
-      setAtivos(estado.ativos);
+      setAtivos(normalizarAtivos(estado.ativos));
       estadoSincronizado.current = null;
       if (localSalvo) {
         setErroBackup('');
@@ -687,7 +698,7 @@ export default function App() {
       const local = loadLocalState();
       estadoSincronizado.current = JSON.stringify(local);
       setDados(local.dados);
-      setAtivos(local.ativos);
+      setAtivos(normalizarAtivos(local.ativos));
       setFirebaseConectado(false);
       setUidDadosCarregados(usuarioUid);
       setHidratado(true);
@@ -701,12 +712,12 @@ export default function App() {
           const remoto = snapshot.data();
           const estado = {
             dados: normalizarDados(remoto.dados),
-            ativos: remoto.ativos || INITIAL_ATIVOS,
+            ativos: normalizarAtivos(remoto.ativos),
           };
           estadoSincronizado.current = JSON.stringify(estado);
           saveLocalState(estado);
           setDados(estado.dados);
-          setAtivos(estado.ativos);
+          setAtivos(normalizarAtivos(estado.ativos));
           setFirebaseConectado(true);
           setUidDadosCarregados(usuarioUid);
           setHidratado(true);
@@ -716,7 +727,7 @@ export default function App() {
         const local = loadLocalState();
         estadoSincronizado.current = null;
         setDados(local.dados);
-        setAtivos(local.ativos);
+      setAtivos(normalizarAtivos(local.ativos));
         setFirebaseConectado(true);
         setUidDadosCarregados(usuarioUid);
         setHidratado(true);
@@ -732,7 +743,7 @@ export default function App() {
       const local = loadLocalState();
       estadoSincronizado.current = JSON.stringify(local);
       setDados(local.dados);
-      setAtivos(local.ativos);
+      setAtivos(normalizarAtivos(local.ativos));
     };
     window.addEventListener('storage', listenerLocal);
 
