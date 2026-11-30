@@ -9,9 +9,12 @@ import {
 } from 'firebase/auth';
 import { auth, db, googleProvider } from './firebase';
 import {
+  arredondarBRL,
+  calcularTaxaDiariaCDI,
   calcularMetaReversa,
   calcularNivelRiqueza as calcularNivelRiquezaBase,
   calcularSimulacao,
+  contarDiasUteisEntre,
   formatBRL,
   obterMetasAlocacaoNivel,
 } from './utils/simulacao';
@@ -31,13 +34,6 @@ const INITIAL_CRIPTOS = [
   { id: 'bitcoin', ticker: 'BTC', nome: 'Bitcoin', quantidade: 0.00002742, precoMedio: 331564.55, totalInvestido: 9.09, precoAtual: 339074.19, corretora: 'Banco Inter' },
   { id: 'ripple', ticker: 'XRP', nome: 'Ripple', quantidade: 1.062041, precoMedio: 18.55, totalInvestido: 19.70, precoAtual: 5.29, corretora: 'Banco Inter' },
 ];
-const METAS_RIQUEZA = {
-  1: { tesouro: 50, fiis: 50, acoes: 0, exterior: 0, cripto: 0 },
-  2: { tesouro: 35, fiis: 35, acoes: 30, exterior: 0, cripto: 0 },
-  3: { tesouro: 25, fiis: 25, acoes: 25, exterior: 25, cripto: 0 },
-  4: { tesouro: 25, fiis: 25, acoes: 25, exterior: 20, cripto: 5 },
-};
-
 const loadLocalState = () => {
   const load = (key, fallback) => {
     try {
@@ -73,6 +69,7 @@ const INITIAL_DATA = {
   tesouroSaldo: 0,
   exteriorSaldo: 0,
   criptoSaldo: 0,
+  ultimaAtualizacaoCDI: '',
   aporteMensalBase: 2000,
   metasAlocacao: { tesouro: 60, fiis: 25, acoes: 15, exterior: 0, cripto: 0 },
   metasAlocacaoCustomizadas: false,
@@ -287,7 +284,10 @@ const normalizarDados = (dados) => {
     ),
     tesouroSaldo: saldoInvestimentoSeguro(dadosComPadrao.tesouroSaldo),
     exteriorSaldo: saldoInvestimentoSeguro(dadosComPadrao.exteriorSaldo),
-    criptoSaldo: criptos.reduce((total, cripto) => total + cripto.quantidade * cripto.precoAtual, 0) || saldoInvestimentoSeguro(dadosComPadrao.criptoSaldo),
+    criptoSaldo: arredondarBRL(criptos.reduce((total, cripto) => total + cripto.quantidade * cripto.precoAtual, 0) || saldoInvestimentoSeguro(dadosComPadrao.criptoSaldo)),
+    ultimaAtualizacaoCDI: dataIsoValida(dadosComPadrao.ultimaAtualizacaoCDI)
+      ? dadosComPadrao.ultimaAtualizacaoCDI
+      : '',
     selicAtual,
     ipca12m,
     modoLivreInvestimentos: dadosComPadrao.modoLivreInvestimentos === true,
@@ -451,7 +451,7 @@ const normalizarDados = (dados) => {
       : INITIAL_DATA.metasAlocacao,
     metasAlocacaoCustomizadas,
     metasAlocacaoClasses,
-    nubankSaldo: saldoNubankMarcio + saldoNubankJoelia,
+    nubankSaldo: arredondarBRL(saldoNubankMarcio + saldoNubankJoelia),
     nubankDestino: ['folga', 'aportar'].includes(dadosComPadrao.nubankDestino)
       ? dadosComPadrao.nubankDestino
       : INITIAL_DATA.nubankDestino,
@@ -508,7 +508,7 @@ const NOMES_CLASSES_INVESTIMENTO = {
   cripto: 'Criptomoedas (Inter)',
 };
 
-const calcularNivelRiqueza = (valorPatrimonio) => {
+/* const calcularNivelRiquezaAppLegacy = (valorPatrimonio) => {
   const patrimonio = Math.max(0, Number(valorPatrimonio) || 0);
   const nivel = patrimonio >= 35000 ? 4 : patrimonio >= 20000 ? 3 : patrimonio >= 10000 ? 2 : 1;
   const inicio = [0, 0, 10000, 20000, 35000][nivel];
@@ -523,7 +523,7 @@ const calcularNivelRiqueza = (valorPatrimonio) => {
     faltante: Math.max(0, proximo - patrimonio),
     percentualProgresso: nivel === 4 ? Math.min(100, patrimonio / proximo * 100) : Math.min(100, (patrimonio - inicio) / Math.max(1, proximo - inicio) * 100),
   };
-};
+}; */
 
 export default function App() {
   const [aba, setAba] = useState('inicio');
@@ -544,6 +544,7 @@ export default function App() {
   const backupInputRef = useRef(null);
   const estadoSincronizado = useRef(null);
   const gravacoesPendentes = useRef(0);
+  const cdiProcessadoRef = useRef(false);
 
   // Radar B3 & API Brapi
   const [brapiToken, setBrapiToken] = useState(() => localStorage.getItem('brapi_token_v1') || '');
@@ -804,19 +805,71 @@ export default function App() {
       });
   }, [dados, ativos, hidratado, firebaseConectado, usuarioAutorizado, usuarioUid, uidDadosCarregados]);
 
+  useEffect(() => {
+    if (!hidratado || cdiProcessadoRef.current) return;
+    cdiProcessadoRef.current = true;
+    const hoje = dataAtualISO();
+    if (!dados.ultimaAtualizacaoCDI) {
+      setDados((prev) => ({ ...prev, ultimaAtualizacaoCDI: hoje }));
+      return;
+    }
+    const diasUteis = contarDiasUteisEntre(dados.ultimaAtualizacaoCDI, hoje);
+    if (diasUteis <= 0) return;
+    const selicAtual = Number(dados.selicAtual) || 0;
+    const comprasPicPayMes = (dados.comprasCartao || []).filter((compra) => compra.dataISO?.startsWith(`${hoje.slice(0, 7)}-`) && compra.centroCusto !== 'JM Docinhos').length;
+    const taxa = (saldo, percentual) => arredondarBRL((Number(saldo) || 0) * (Math.pow(1 + calcularTaxaDiariaCDI(selicAtual, percentual), diasUteis) - 1));
+    const rendimentoFaixa = (saldo, limite, percentualLimite, percentualExcedente) => taxa(Math.min(Number(saldo) || 0, limite), percentualLimite) + taxa(Math.max(0, (Number(saldo) || 0) - limite), percentualExcedente);
+    setDados((prev) => {
+      const contas = prev.contas || INITIAL_DATA.contas;
+      const percentPicPay = contas.picpayMarcio121?.regra121CumpridaMes ? 121 : 102;
+      const percentJM = comprasPicPayMes >= 10 ? 110 : 102;
+      const ganhos = {
+        picpayMarcio121: taxa(contas.picpayMarcio121?.saldo, percentPicPay),
+        picpayJMDocinhos: taxa(contas.picpayJMDocinhos?.saldo, percentJM),
+        picpayJoelia110: taxa(contas.picpayJoelia110?.saldo, 110),
+        nubankMarcio: taxa(contas.nubankMarcio?.saldo, 100),
+        nubankJoelia: taxa(contas.nubankJoelia?.saldo, 100),
+        mercadoPago: rendimentoFaixa(contas.mercadoPago?.saldo, 20000, 105, 100),
+        picpayDiaADiaDoceria: taxa(prev.picpayDiaADiaDoceria, 100),
+        mercadoPagoDoceria: rendimentoFaixa(prev.mercadoPagoDoceria, 20000, 105, 100),
+      };
+      const contasAtualizadas = Object.fromEntries(Object.entries(contas).map(([id, conta]) => ({
+        [id]: conta && typeof conta === 'object' && 'saldo' in conta ? { ...conta, saldo: arredondarBRL((Number(conta.saldo) || 0) + (ganhos[id] || 0)) } : conta,
+      })));
+      const ganhoPessoalTotal = arredondarBRL(ganhos.picpayMarcio121 + ganhos.picpayJoelia110 + ganhos.nubankMarcio + ganhos.nubankJoelia + ganhos.mercadoPago);
+      const id = `cdi-${hoje}`;
+      const jaLancado = (prev.extratoRendas || []).some((item) => item.id === id);
+      return {
+        ...prev,
+        reservaPicPay: contasAtualizadas.picpayMarcio121.saldo,
+        doceriaSaldo: contasAtualizadas.picpayJMDocinhos.saldo,
+        mercadoPagoSaldo: contasAtualizadas.mercadoPago.saldo,
+        nubankSaldo: arredondarBRL(contasAtualizadas.nubankMarcio.saldo + contasAtualizadas.nubankJoelia.saldo),
+        picpayDiaADiaDoceria: arredondarBRL((Number(prev.picpayDiaADiaDoceria) || 0) + ganhos.picpayDiaADiaDoceria),
+        mercadoPagoDoceria: arredondarBRL((Number(prev.mercadoPagoDoceria) || 0) + ganhos.mercadoPagoDoceria),
+        contas: contasAtualizadas,
+        ultimaAtualizacaoCDI: hoje,
+        extratoRendas: ganhoPessoalTotal > 0.01 && !jaLancado
+          ? [{ id, data: hoje, tipo: 'rendimento', origem: 'Cofrinhos CDI (Automático)', categoria: 'Cofrinhos pessoais', valor: ganhoPessoalTotal, observacao: `${diasUteis} dia(s) útil(eis) • Selic ${selicAtual}%` }, ...(prev.extratoRendas || [])]
+          : prev.extratoRendas || [],
+      };
+    });
+  }, [hidratado]);
+
   // Busca cotações ao vivo na Brapi.dev
-  const atualizarCotacoesB3 = async (tokenUsar = brapiToken) => {
+  const atualizarCotacoesB3 = async (tokenUsar = brapiToken, forcar = false) => {
     if (!tokenUsar) {
       setErroB3('Cole seu token gratuito da Brapi.dev para puxar preços ao vivo da B3.');
       return;
     }
     if (brapiRequestInFlightRef.current) return;
-    const cacheKey = `brapi_cotacoes_v1_${tokenUsar}`;
+    const cacheKey = `brapi_cotacoes_map_v2_${tokenUsar}`;
     try {
       const cache = JSON.parse(localStorage.getItem(cacheKey) || 'null');
-      if (cache && Array.isArray(cache.ativos) && Number.isFinite(Number(cache.timestamp)) && Date.now() - Number(cache.timestamp) < 30 * 60 * 1000) {
-        const ativosDoCache = normalizarAtivos(cache.ativos);
-        setAtivos((atuais) => JSON.stringify(atuais) === JSON.stringify(ativosDoCache) ? atuais : ativosDoCache);
+      if (!forcar && cache && cache.precos && Number.isFinite(Number(cache.timestamp)) && Date.now() - Number(cache.timestamp) < 30 * 60 * 1000) {
+        setAtivos((atuais) => atuais.map((ativo) => cache.precos[ativo.ticker]
+          ? { ...ativo, preco: Number(cache.precos[ativo.ticker].preco) || ativo.preco, variacao: Number(cache.precos[ativo.ticker].variacao) || 0 }
+          : ativo));
         setUltimaSync(cache.horario || new Date(Number(cache.timestamp)).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' }));
         setErroB3('');
         return;
@@ -828,9 +881,9 @@ export default function App() {
     setCarregandoB3(true);
     setErroB3('');
     try {
-      const listaAtualizada = [];
+      const precos = {};
       for (const ativo of ativos) {
-        if (listaAtualizada.length > 0) await new Promise((resolve) => window.setTimeout(resolve, 350));
+        if (Object.keys(precos).length > 0) await new Promise((resolve) => window.setTimeout(resolve, 350));
         const atualizado = await (async () => {
           try {
             const resp = await fetch(
@@ -849,14 +902,13 @@ export default function App() {
             return ativo;
           }
         })();
-        listaAtualizada.push(atualizado);
+        precos[ativo.ticker] = { preco: atualizado.preco, variacao: atualizado.variacao };
       }
-      const ativosSeguros = normalizarAtivos(listaAtualizada);
       const horario = new Date().toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
-      setAtivos((atuais) => JSON.stringify(atuais) === JSON.stringify(ativosSeguros) ? atuais : ativosSeguros);
+      setAtivos((atuais) => atuais.map((ativo) => precos[ativo.ticker] ? { ...ativo, ...precos[ativo.ticker] } : ativo));
       setUltimaSync(horario);
       try {
-        localStorage.setItem(cacheKey, JSON.stringify({ ativos: ativosSeguros, timestamp: Date.now(), horario }));
+        localStorage.setItem(cacheKey, JSON.stringify({ precos, timestamp: Date.now(), horario }));
       } catch {
         // Persistência do cache é opcional.
       }
@@ -924,8 +976,19 @@ export default function App() {
   }, [ativoSelecionado, qtdCompra, precoCompra]);
 
   // Motor de Análise (Estilo Investidor10)
-  const patrimonioRadar = (Number(dados.reservaPicPay) || 0) + (Number(dados.contas?.nubankMarcio?.saldo) || 0) + (Number(dados.contas?.nubankJoelia?.saldo) || 0) + (Number(dados.tesouroSaldo) || 0) + ativos.reduce((total, ativo) => total + (Number(ativo.cotas) || 0) * (Number(ativo.preco) || 0), 0) + (Number(dados.exteriorSaldo) || 0) + (Number(dados.criptoSaldo) || 0);
-  const metasRadar = METAS_RIQUEZA[Math.min(4, Math.max(1, patrimonioRadar >= 35000 ? 4 : patrimonioRadar >= 20000 ? 3 : patrimonioRadar >= 10000 ? 2 : 1))];
+  const patrimonioPessoalParaMetas = arredondarBRL(
+    (Number(dados.reservaPicPay) || 0) +
+    (Number(dados.contas?.nubankMarcio?.saldo) || 0) +
+    (Number(dados.contas?.nubankJoelia?.saldo) || 0) +
+    (Number(dados.contas?.picpayJoelia110?.saldo) || 0) +
+    (Number(dados.contas?.mercadoPago?.saldo) || 0) +
+    (Number(dados.tesouroSaldo) || 0) +
+    ativos.filter((ativo) => ativo.tipo === 'fiis' || ativo.tipo === 'acoes' || ativo.tipo === 'exterior')
+      .reduce((total, ativo) => total + (Number(ativo.cotas) || 0) * (Number(ativo.preco) || 0), 0) +
+    (Number(dados.exteriorSaldo) || 0) +
+    (Array.isArray(dados.criptos) ? dados.criptos : []).reduce((total, cripto) => total + (Number(cripto.quantidade) || 0) * (Number(cripto.precoAtual) || 0), 0)
+  );
+  const metasNivelOficial = obterMetasAlocacaoNivel(calcularNivelRiquezaBase(patrimonioPessoalParaMetas).nivel);
   const ativosAnalisados = useMemo(() => {
     return ativos
       .map((a) => {
@@ -951,7 +1014,7 @@ export default function App() {
           veredito = { label: 'AGUARDAR (CARO)', cor: 'bg-rose-500/15 text-rose-400 border-rose-500/30' };
         }
 
-        const percentualClasse = Number(metasRadar?.[a.tipo]) || 0;
+        const percentualClasse = Number(metasNivelOficial?.[a.tipo]) || 0;
         const valorAporteCategoria = Math.max(0, Number(aporteDoDia ?? dados.aporteMensalBase) || 0) * percentualClasse / 100;
         const cotasComAporte = a.preco > 0 ? Math.floor(valorAporteCategoria / a.preco) : 0;
         const proventoAnualPorCota = (Number(a.preco) || 0) * (Number(a.dyAnual) || 0) / 100;
@@ -976,7 +1039,7 @@ export default function App() {
         };
       })
       .sort((x, y) => y.score - x.score);
-  }, [ativos, dados.aporteMensalBase, aporteDoDia, metasRadar]);
+  }, [ativos, dados.aporteMensalBase, aporteDoDia, metasNivelOficial]);
 
   const ativosFiltrados = ativosAnalisados.filter((a) =>
     filtroRadar === 'todos' ? true : a.tipo === filtroRadar
@@ -1032,23 +1095,29 @@ export default function App() {
     [dados.criptos]
   );
 
-  const gastoCasaTotal = (Number(dados.cartoes?.[0]?.gasto) || 0) +
-    (Number(dados.cartoes?.[1]?.gasto) || 0) +
-    (Number(dados.cartoes?.[2]?.gasto) || 0);
-  const saldoBancoInter = (Number(dados.tesouroSaldo) || 0) + fiisValorMercado + acoesValorMercado;
+  const exteriorValorMercado = useMemo(
+    () => ativos.filter((ativo) => ativo.tipo === 'exterior').reduce((total, ativo) => arredondarBRL(total + (Number(ativo.cotas) || 0) * (Number(ativo.preco) || 0)), 0),
+    [ativos]
+  );
+  const exteriorSaldoTotal = arredondarBRL((Number(dados.exteriorSaldo) || 0) + exteriorValorMercado);
+  const gastoCasaTotal = arredondarBRL((dados.cartoes || []).filter((cartao) => cartao.ativo !== false).reduce((total, cartao) => {
+    const comprasMes = (dados.comprasCartao || []).filter((compra) => compra.cartaoId === cartao.id && (compra.tipo === 'parcelada' ? Number(compra.parcelaAtual) <= Number(compra.totalParcelas) : compra.dataISO?.startsWith(`${mesAtualCartoes()}-`)) && compra.centroCusto !== 'JM Docinhos').reduce((soma, compra) => arredondarBRL(soma + (Number(compra.valorParcela) || 0)), 0);
+    const legado = Math.max(0, (Number(cartao.gasto) || 0) - (Number(cartao.gastoComprasNovasMes) || 0));
+    const textoCartao = `${cartao.nome || ''} ${cartao.funcao || ''} ${cartao.tag || ''}`;
+    return arredondarBRL(total + comprasMes + (/JM Docinhos|Doceria/i.test(textoCartao) ? 0 : legado));
+  }, 0));
   const saldoNubankMarcio = Number(dados.contas?.nubankMarcio?.saldo) || 0;
   const saldoNubankJoelia = Number(dados.contas?.nubankJoelia?.saldo) || 0;
-  const exteriorSaldo = Number(dados.exteriorSaldo) || 0;
-  const criptoSaldo = criptoValorMercado || Number(dados.criptoSaldo) || 0;
-  const patrimonioCarteiraLongoPrazo = (Number(dados.tesouroSaldo) || 0) +
-    fiisValorMercado + acoesValorMercado + exteriorSaldo + criptoSaldo;
-  const patrimonioPessoal = (Number(dados.reservaPicPay) || 0) +
-    saldoNubankMarcio + saldoNubankJoelia + patrimonioCarteiraLongoPrazo;
-  const nivelRiqueza = calcularNivelRiqueza(patrimonioPessoal);
+  const criptoSaldo = arredondarBRL(criptoValorMercado || Number(dados.criptoSaldo) || 0);
+  const saldoBancoInter = arredondarBRL((Number(dados.tesouroSaldo) || 0) + fiisValorMercado + acoesValorMercado + exteriorValorMercado + criptoSaldo);
+  const patrimonioPessoal = arredondarBRL((Number(dados.reservaPicPay) || 0) + saldoNubankMarcio + saldoNubankJoelia + (Number(dados.contas?.picpayJoelia110?.saldo) || 0) + (Number(dados.contas?.mercadoPago?.saldo) || 0) + (Number(dados.tesouroSaldo) || 0) + fiisValorMercado + acoesValorMercado + exteriorSaldoTotal + criptoSaldo);
+  const saldoExterior = exteriorSaldoTotal;
+  const exteriorSaldo = saldoExterior;
+  const nivelRiqueza = calcularNivelRiquezaBase(patrimonioPessoal);
   const modoLivreInvestimentos = dados.modoLivreInvestimentos === true;
   const classesInvestimento = CLASSES_INVESTIMENTO;
   const modoOportunidadeExtrema = dados.modoOportunidadeExtrema === true;
-  const metasPadraoNivel = METAS_RIQUEZA[Math.min(4, Math.max(1, nivelRiqueza.nivel))] || METAS_RIQUEZA[1];
+  const metasPadraoNivel = obterMetasAlocacaoNivel(nivelRiqueza.nivel);
   const nivelDesbloqueio = { tesouro: 1, fiis: 1, acoes: 2, exterior: 3, cripto: 4 };
   const classesAtivas = classesInvestimento.filter((classe) => (
     modoOportunidadeExtrema || modoLivreInvestimentos || nivelRiqueza.nivel >= nivelDesbloqueio[classe]
@@ -1083,28 +1152,6 @@ export default function App() {
       prazoAnos: prazoSimulador,
       taxaReal,
     });
-    if (Number(prazoSimulador) === 1) {
-      const taxaMensal = Math.pow(1 + Math.max(-0.99, Number(taxaReal) || 0) / 100, 1 / 12) - 1;
-      let saldo = patrimonioPessoal;
-      const serieMensal = Array.from({ length: 13 }, (_, mes) => {
-        if (mes > 0) saldo = saldo * (1 + taxaMensal) + aporteSimulador;
-        const totalAportado = patrimonioPessoal + aporteSimulador * mes;
-        return { ano: mes, mes, patrimonio: saldo, totalAportado, jurosAcumulados: saldo - totalAportado };
-      });
-      const final = serieMensal[12];
-      const meta = calcularMetaReversa({ patrimonioInicial: patrimonioPessoal, aporteMensal: aporteSimulador, prazoAnos: 1, taxaReal, tipoMeta, valorMeta });
-      return {
-        ...resultado,
-        prazoAnos: 1,
-        serieAnual: serieMensal,
-        totalAportado: final.totalAportado,
-        jurosAcumulados: final.jurosAcumulados,
-        patrimonioFinal: final.patrimonio,
-        rendaVitaliciaMensal: final.patrimonio * 0.0055,
-        rendaMaisMensal: final.patrimonio * (1.8 / 240),
-        meta,
-      };
-    }
     const meta = calcularMetaReversa({
       patrimonioInicial: resultado.patrimonioInicial,
       aporteMensal: resultado.aporteMensal,
@@ -1211,15 +1258,16 @@ export default function App() {
       setAtivos((prev) =>
         prev.map((a) => {
           if (a.ticker !== tickerCompra) return a;
-          const novasCotas = a.cotas + qtd;
+          const novasCotas = arredondarBRL(a.cotas + qtd);
           const novoPM = (a.cotas * a.pm + qtd * preco) / novasCotas;
           return {
             ...a,
             cotas: novasCotas,
-            pm: Number(novoPM.toFixed(2)),
+            pm: arredondarBRL(novoPM),
           };
         })
       );
+      adicionarExtratoRenda({ tipo: 'aporte', origem: `Compra ${tickerCompra}`, valor: arredondarBRL(qtd * preco), observacao: `${qtd} cota(s) a R$ ${arredondarBRL(preco).toFixed(2)}` });
       setQtdCompra('');
       setModalAporte(false);
     } else {
@@ -1227,8 +1275,9 @@ export default function App() {
       if (!v || v <= 0) return;
       setDados((prev) => ({
         ...prev,
-        tesouroSaldo: prev.tesouroSaldo + v,
+        tesouroSaldo: arredondarBRL((Number(prev.tesouroSaldo) || 0) + v),
       }));
+      adicionarExtratoRenda({ tipo: 'aporte', origem: 'Tesouro / Reserva de Oportunidade', valor: arredondarBRL(v) });
       setValorInput('');
       setModalAporte(false);
     }
@@ -1270,7 +1319,7 @@ export default function App() {
         Number.isFinite(Number(compra.preco)) &&
         Number(compra.preco) > 0 &&
         ativos.some((ativo) => (
-          ativo.ticker === compra.ticker && ['fiis', 'acoes'].includes(ativo.tipo)
+          ativo.ticker === compra.ticker && ['fiis', 'acoes', 'exterior'].includes(ativo.tipo)
         ))
       ));
     const valorPlanoSeguro = (valor) => (
@@ -1284,9 +1333,9 @@ export default function App() {
     if (valorTesouro > 0 || valorExterior > 0 || valorCripto > 0) {
       setDados((prev) => ({
         ...prev,
-        tesouroSaldo: (Number(prev.tesouroSaldo) || 0) + valorTesouro,
-        exteriorSaldo: (Number(prev.exteriorSaldo) || 0) + valorExterior,
-        criptoSaldo: (Number(prev.criptoSaldo) || 0) + valorCripto,
+        tesouroSaldo: arredondarBRL((Number(prev.tesouroSaldo) || 0) + valorTesouro),
+        exteriorSaldo: arredondarBRL((Number(prev.exteriorSaldo) || 0) + valorExterior),
+        criptoSaldo: arredondarBRL((Number(prev.criptoSaldo) || 0) + valorCripto),
       }));
     }
 
@@ -1302,11 +1351,13 @@ export default function App() {
         ) / novasCotas;
         return {
           ...ativo,
-          cotas: novasCotas,
-          pm: Number(novoPM.toFixed(2)),
+          cotas: arredondarBRL(novasCotas),
+          pm: arredondarBRL(novoPM),
         };
       }));
     }
+    const totalAporte = arredondarBRL(valorTesouro + valorExterior + valorCripto + compras.reduce((total, compra) => total + Number(compra.quantidade) * Number(compra.preco), 0));
+    if (totalAporte > 0) adicionarExtratoRenda({ tipo: 'aporte', origem: 'Rebalanceamento de carteira', valor: totalAporte });
   };
 
   const salvarAtivoRadar = (ativo) => {
@@ -1343,7 +1394,7 @@ export default function App() {
     const saldo = Number(valor);
     if (!Number.isFinite(saldo) || saldo < 0) return false;
     const classe = campo === 'exteriorSaldo' ? 'exterior' : 'cripto';
-    const desbloqueado = modoLivreInvestimentos ||
+    const desbloqueado = modoLivreInvestimentos || modoOportunidadeExtrema ||
       (classe === 'exterior' && nivelRiqueza.nivel >= 3) ||
       (classe === 'cripto' && nivelRiqueza.nivel >= 4);
     if (!desbloqueado) return false;
@@ -1368,7 +1419,7 @@ export default function App() {
   };
 
   const sincronizarMetasNivel = () => {
-    const metas = METAS_RIQUEZA[Math.min(4, Math.max(1, nivelRiqueza.nivel))] || METAS_RIQUEZA[1];
+    const metas = obterMetasAlocacaoNivel(nivelRiqueza.nivel);
     const classes = Object.keys(metas).filter((classe) => nivelRiqueza.nivel >= ({ tesouro: 1, fiis: 1, acoes: 2, exterior: 3, cripto: 4 }[classe]));
     setDados((prev) => ({
       ...prev,
@@ -1393,7 +1444,7 @@ export default function App() {
     setDados((prev) => {
       const criptosAtualizados = (prev.criptos || []).map((cripto) => ({
         ...cripto,
-        precoAtual: Number(cotacoes[{ bitcoin: 'bitcoin', ethereum: 'ethereum', solana: 'solana', ripple: 'ripple' }[cripto.id]]?.brl) || cripto.precoAtual,
+        precoAtual: Number(cotacoes[{ BTC: 'bitcoin', ETH: 'ethereum', SOL: 'solana', XRP: 'ripple', ADA: 'cardano', BNB: 'binancecoin', DOGE: 'dogecoin', USDT: 'tether' }[cripto.ticker] || cripto.id]?.brl) || cripto.precoAtual,
       }));
       return JSON.stringify(prev.criptos || []) === JSON.stringify(criptosAtualizados)
         ? prev
@@ -1577,6 +1628,17 @@ export default function App() {
     }));
   };
 
+  const editarCompraCartao = (compraEditada) => {
+    if (!compraEditada?.id) return false;
+    setDados((prev) => ({
+      ...prev,
+      comprasCartao: (prev.comprasCartao || []).map((compra) => compra.id === compraEditada.id
+        ? { ...compra, ...compraEditada, valorParcela: arredondarBRL(compraEditada.valorParcela ?? compra.valorParcela) }
+        : compra),
+    }));
+    return true;
+  };
+
   const contarCompraPicPay = (cartaoId) => {
     setDados((prev) => ({
       ...prev,
@@ -1594,7 +1656,7 @@ export default function App() {
     }));
   };
 
-  const fazerAcertoJMCartao = (cartaoId, contaOperacional = 'picpayDiaADiaDoceria') => {
+  const fazerAcertoJMCartao = (cartaoId, contaOperacional = 'combinado') => {
     const mesAtual = mesAtualCartoes();
     const elegiveis = dados.comprasCartao.filter((compra) => (
       compra.cartaoId === cartaoId &&
@@ -1604,14 +1666,19 @@ export default function App() {
         ? compra.parcelaAtual <= compra.totalParcelas
         : compra.dataISO?.startsWith(`${mesAtual}-`))
     ));
-    const valorReembolso = elegiveis.reduce((total, compra) => total + compra.valorParcela, 0);
-    const saldosOperacionais = ['picpayDiaADiaDoceria', 'mercadoPagoDoceria'];
-    if (!saldosOperacionais.includes(contaOperacional)) return false;
-    if (valorReembolso <= 0 || valorReembolso > Number(dados[contaOperacional] || 0)) return false;
+    const valorReembolso = arredondarBRL(elegiveis.reduce((total, compra) => total + Number(compra.valorParcela || 0), 0));
+    if (!['picpayDiaADiaDoceria', 'mercadoPagoDoceria', 'combinado'].includes(contaOperacional)) return false;
+    const saldoPicPay = Number(dados.picpayDiaADiaDoceria) || 0;
+    const saldoMercadoPago = Number(dados.mercadoPagoDoceria) || 0;
+    const disponivel = contaOperacional === 'picpayDiaADiaDoceria' ? saldoPicPay : contaOperacional === 'mercadoPagoDoceria' ? saldoMercadoPago : saldoPicPay + saldoMercadoPago;
+    if (valorReembolso <= 0 || valorReembolso > disponivel) return false;
+    const debitoPicPay = contaOperacional === 'mercadoPagoDoceria' ? 0 : Math.min(saldoPicPay, valorReembolso);
+    const debitoMercadoPago = arredondarBRL(valorReembolso - debitoPicPay);
     const ids = new Set(elegiveis.map((compra) => compra.id));
     setDados((prev) => ({
       ...prev,
-      [contaOperacional]: Math.max(0, Number(prev[contaOperacional]) - valorReembolso),
+      picpayDiaADiaDoceria: arredondarBRL((Number(prev.picpayDiaADiaDoceria) || 0) - debitoPicPay),
+      mercadoPagoDoceria: arredondarBRL((Number(prev.mercadoPagoDoceria) || 0) - debitoMercadoPago),
       comprasCartao: prev.comprasCartao.map((compra) => (
         ids.has(compra.id) ? { ...compra, reembolsadoMes: mesAtual } : compra
       )),
@@ -1710,6 +1777,24 @@ export default function App() {
     });
   };
 
+  const conciliarSaldoConta = (contaId, saldoReal) => {
+    const real = Number(saldoReal);
+    if (!Number.isFinite(real) || real < 0 || !INITIAL_DATA.contas[contaId]) return false;
+    setDados((prev) => {
+      const saldoAtual = Number(prev.contas?.[contaId]?.saldo) || 0;
+      const delta = arredondarBRL(real - saldoAtual);
+      const tituloConta = contaId === 'picpayMarcio121' ? 'PicPay Márcio 121% CDI' : contaId;
+      const atualizado = { ...prev, contas: { ...(prev.contas || INITIAL_DATA.contas), [contaId]: { ...(prev.contas || INITIAL_DATA.contas)[contaId], saldo: arredondarBRL(real) } } };
+      if (contaId === 'picpayMarcio121') atualizado.reservaPicPay = arredondarBRL(real);
+      if (contaId === 'picpayJMDocinhos') atualizado.doceriaSaldo = arredondarBRL(real);
+      if (contaId === 'mercadoPago') atualizado.mercadoPagoSaldo = arredondarBRL(real);
+      if (contaId === 'nubankMarcio' || contaId === 'nubankJoelia') atualizado.nubankSaldo = arredondarBRL((Number(atualizado.contas.nubankMarcio?.saldo) || 0) + (Number(atualizado.contas.nubankJoelia?.saldo) || 0));
+      if (contaId !== 'picpayJMDocinhos' && delta > 0) atualizado.extratoRendas = [{ id: `conciliacao-${contaId}-${dataAtualISO()}`, data: dataAtualISO(), tipo: 'rendimento', origem: tituloConta, categoria: 'Conciliação', valor: delta, observacao: 'Conciliação com saldo real do banco' }, ...(prev.extratoRendas || [])];
+      return atualizado;
+    });
+    return true;
+  };
+
   const atualizarRegraPicPay121 = (cumprida) => {
     setDados((prev) => ({
       ...prev,
@@ -1795,25 +1880,30 @@ export default function App() {
     });
   };
 
-  const retirarProLabore = (valor) => {
-    const valorRetirada = Number(valor);
+  const retirarProLabore = (valor, destino = 'nubankMarcio') => {
+    const valorRetirada = arredondarBRL(valor);
+    const destinoFinal = ['nubankMarcio', 'nubankJoelia', 'mercadoPago', 'picpayMarcio121'].includes(destino)
+      ? destino
+      : 'nubankMarcio';
     if (
       !Number.isFinite(valorRetirada) || valorRetirada <= 0 ||
       valorRetirada > dados.doceriaSaldo
     ) return false;
 
     setDados((prev) => {
-      const doceriaSaldo = Math.max(0, prev.doceriaSaldo - valorRetirada);
-      const reservaPicPay = prev.reservaPicPay + valorRetirada;
+      const doceriaSaldo = arredondarBRL(Math.max(0, prev.doceriaSaldo - valorRetirada));
       const contas = prev.contas || INITIAL_DATA.contas;
+      const destinoSaldoAtual = Number(contas[destinoFinal]?.saldo) || 0;
+      const reservaPicPay = destinoFinal === 'picpayMarcio121' ? arredondarBRL(destinoSaldoAtual + valorRetirada) : arredondarBRL(prev.reservaPicPay);
+      const saldosAtualizados = { ...contas, [destinoFinal]: { ...contas[destinoFinal], saldo: arredondarBRL(destinoSaldoAtual + valorRetirada) } };
       return {
         ...prev,
         doceriaSaldo,
         reservaPicPay,
         contas: {
-          ...contas,
+          ...saldosAtualizados,
           picpayJMDocinhos: { ...contas.picpayJMDocinhos, saldo: doceriaSaldo },
-          picpayMarcio121: { ...contas.picpayMarcio121, saldo: reservaPicPay },
+          picpayMarcio121: destinoFinal === 'picpayMarcio121' ? { ...saldosAtualizados.picpayMarcio121, saldo: reservaPicPay } : saldosAtualizados.picpayMarcio121,
         },
         movimentosDoceria: [
           { id: Date.now(), tipo: 'retirada', desc: 'Retirada / Pró-labore', valor: valorRetirada, dataISO: dataAtualISO() },
@@ -2048,7 +2138,7 @@ export default function App() {
         <main className="flex-1 p-5 lg:p-8 pb-32 lg:pb-10 max-w-7xl w-full mx-auto space-y-6">
           {aba === 'inicio' && (
             <InicioTab
-              key={`${uidDadosCarregados}:${dados.contas.picpayMarcio121.saldo}:${dados.contas.nubankMarcio.saldo}:${dados.contas.nubankJoelia.saldo}:${dados.contas.mercadoPago.saldo}`}
+              key={uidDadosCarregados || 'anon'}
               dados={dados}
               gastoCasaTotal={gastoCasaTotal}
               saldoBancoInter={saldoBancoInter}
@@ -2058,6 +2148,7 @@ export default function App() {
               onAtualizarRegraPicPay121={atualizarRegraPicPay121}
               onSalvarAportePadrao={salvarAportePadrao}
               onAdicionarExtratoRenda={adicionarExtratoRenda}
+              onConciliarSaldoConta={conciliarSaldoConta}
               ocultarSaldos={ocultarSaldos}
             />
           )}
@@ -2072,6 +2163,7 @@ export default function App() {
               onRemoverCartao={removerCartao}
               onRegistrarCompra={registrarCompraCartao}
               onRemoverCompra={removerCompraCartao}
+              onEditarCompra={editarCompraCartao}
               onVirarMes={virarMesCartoes}
               onContarCompraPicPay={contarCompraPicPay}
               onFazerAcertoJM={fazerAcertoJMCartao}
@@ -2104,7 +2196,7 @@ export default function App() {
           {/* ABA 4: RENDA FUTURA + SIMULADOR */}
           {aba === 'investir' && (
             <InvestirTab
-              key={`${uidDadosCarregados}:${dados.aporteMensalBase}:${JSON.stringify(dados.metasAlocacao)}:${dados.metasAlocacaoCustomizadas}:${dados.metasAlocacaoClasses?.join(',')}:${dados.exteriorSaldo}:${dados.criptoSaldo}:${dados.modoLivreInvestimentos}:${nivelRiqueza.nivel}`}
+              key={uidDadosCarregados || 'anon'}
               data={{
                 dados,
                 patrimonioPessoal,
@@ -2172,7 +2264,7 @@ export default function App() {
               }}
               actions={{
                 onAbrirToken: () => { setTokenInput(brapiToken); setModalToken(true); },
-                onAtualizarCotacoes: () => atualizarCotacoesB3(),
+                onAtualizarCotacoes: () => atualizarCotacoesB3(brapiToken, true),
                 onConfigurarToken: () => { setTokenInput(brapiToken); setModalToken(true); },
                 onFiltrar: setFiltroRadar,
                 onComprarAtivo: abrirCompraAtivo,
