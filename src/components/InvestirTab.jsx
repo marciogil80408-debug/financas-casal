@@ -6,7 +6,6 @@ import {
 } from 'recharts';
 import {
   calcularCDIBrutoEstimado,
-  calcularSimulacao,
   calcularMetaReversa,
   arredondarBRL,
   formatarPercentualBR,
@@ -353,9 +352,6 @@ export default function InvestirTab({ data = {}, actions = {} }) {
     const valor = String(ipca12m);
     setIpcaInput((atual) => atual === valor ? atual : valor);
   }, [ipca12m]);
-  const forcaDosJuros = simulacaoCarteira.patrimonioFinal > 0
-    ? simulacaoCarteira.jurosAcumulados / simulacaoCarteira.patrimonioFinal
-    : 0;
   const limiteAporteSimulador = Math.max(6000, Number(aporteSimulador) || 0);
   const formatarPercentual = formatarPercentualBR;
   const aporteDiaNumerico = parseInputBRL(aporteDiaInput);
@@ -1483,8 +1479,7 @@ export default function InvestirTab({ data = {}, actions = {} }) {
                     max={limiteAporteSimulador}
                     step="1"
                     value={formatarInputBRL(aporteSimulador)}
-                    onChange={(event) => setAporteSimulador(Math.max(0, Math.min(limiteAporteSimulador, parseInputBRL(event.target.value))))}
-                    onInput={(event) => { event.currentTarget.value = mascaraMoedaDigitacao(event.currentTarget.value); }}
+                    onChange={(event) => setAporteSimulador(Math.max(0, Math.min(limiteAporteSimulador, parseInputBRL(mascaraMoedaDigitacao(event.target.value)))))}
                     className="w-24 rounded-lg border border-slate-700 bg-slate-950 px-2 py-1.5 text-right text-sm text-white"
                   />
                 </div>
@@ -1577,7 +1572,7 @@ export default function InvestirTab({ data = {}, actions = {} }) {
           <div className="rounded-xl border border-violet-500/20 bg-violet-500/5 p-3">
             <p className="text-[10px] uppercase tracking-wide text-slate-400">FORÇA DOS JUROS</p>
             <p className="mt-1 text-sm font-bold text-violet-300">
-              {new Intl.NumberFormat('pt-BR', { style: 'percent', maximumFractionDigits: 1 }).format(forcaDosJuros)}
+              {new Intl.NumberFormat('pt-BR', { style: 'percent', maximumFractionDigits: 1 }).format(simulacao.patrimonioFinal > 0 ? simulacao.jurosAcumulados / simulacao.patrimonioFinal : 0)}
             </p>
           </div>
         </div>
