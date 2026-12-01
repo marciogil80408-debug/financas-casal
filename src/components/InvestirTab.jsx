@@ -1617,7 +1617,7 @@ export default function InvestirTab({ data = {}, actions = {} }) {
                 min="0"
                 step="100"
                 value={formatarInputBRL(valorMeta)}
-                onChange={(event) => setValorMeta(Math.max(0, parseInputBRL(event.target.value)))}
+                onChange={(event) => setValorMeta(Math.max(0, parseInputBRL(mascaraMoedaDigitacao(event.target.value))))}
                 className="w-full rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-sm text-white"
               />
             </div>
