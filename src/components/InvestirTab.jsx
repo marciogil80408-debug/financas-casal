@@ -430,7 +430,7 @@ export default function InvestirTab({ data = {}, actions = {} }) {
     let saldo = patrimonioInicial;
     let totalAportado = patrimonioInicial;
     let aporteCorrente = Math.max(0, Number(aporteSimulador) || 0);
-    const serieAnual = [{ ano: 'Inicial', patrimonio: arredondarBRL(saldo), totalAportado: arredondarBRL(totalAportado), jurosAcumulados: 0 }];
+    const serieAnual = [{ ano: 0, patrimonio: arredondarBRL(saldo), totalAportado: arredondarBRL(totalAportado), jurosAcumulados: 0 }];
     const serieMensal = [];
 
     for (let m = 1; m <= meses; m += 1) {
@@ -444,10 +444,10 @@ export default function InvestirTab({ data = {}, actions = {} }) {
         serieMensal.push({ mes: m, aporte: aporteCorrente, rendimento: rendimentoMes, saldo });
       }
       if (prazoAnos === 1) {
-        serieAnual.push({ ano: `M${m}`, patrimonio: saldo, totalAportado, jurosAcumulados: arredondarBRL(Math.max(0, saldo - totalAportado)) });
+        serieAnual.push({ ano: m, patrimonio: saldo, totalAportado, jurosAcumulados: arredondarBRL(Math.max(0, saldo - totalAportado)) });
       } else if (m % 12 === 0) {
         const ano = m / 12;
-        serieAnual.push({ ano: `Ano ${ano}`, patrimonio: saldo, totalAportado, jurosAcumulados: arredondarBRL(Math.max(0, saldo - totalAportado)) });
+        serieAnual.push({ ano, patrimonio: saldo, totalAportado, jurosAcumulados: arredondarBRL(Math.max(0, saldo - totalAportado)) });
       }
     }
 
@@ -1029,7 +1029,7 @@ export default function InvestirTab({ data = {}, actions = {} }) {
           </div>
           <div className="flex items-center gap-6">
             <div className="w-36 h-36 shrink-0">
-              <ResponsiveContainer width="100%" height="100%">
+              <ResponsiveContainer width={144} height={144}>
                 <PieChart>
                   <Pie data={alocacaoData} dataKey="value" innerRadius={38} outerRadius={60} paddingAngle={3} isAnimationActive={false}>
                     {alocacaoData.map((item, index) => (
