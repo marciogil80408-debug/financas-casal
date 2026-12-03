@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { hojeISO } from '../utils/datas';
+import { hojeISO } from '../../utils/datas';
 
 /**
  * Relógio único do app: data local 'AAAA-MM-DD' que se atualiza na virada do dia

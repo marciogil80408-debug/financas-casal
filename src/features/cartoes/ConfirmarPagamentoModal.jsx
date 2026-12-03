@@ -1,9 +1,9 @@
 import { useEffect, useId, useState } from 'react';
 import { ArrowRightLeft, Check, X } from 'lucide-react';
-import { formatarInputBRL, mascaraMoedaDigitacao, parseInputBRL } from '../utils/bancos';
-import { formatarCentavos, fromCentavos, rotuloFatura, toCentavos } from '../utils/fatura';
-import { formatarDiaMes } from '../utils/datas';
-import useConfirm from '../hooks/useConfirm';
+import { formatarInputBRL, mascaraMoedaDigitacao, parseInputBRL } from '../../utils/bancos';
+import { formatarCentavos, fromCentavos, rotuloFatura, toCentavos } from '../../utils/fatura';
+import { formatarDiaMes } from '../../utils/datas';
+import useConfirm from '../../shared/hooks/useConfirm';
 import StatusFaturaChip from './StatusFaturaChip';
 
 const REGEX_DATA = /^\d{4}-\d{2}-\d{2}$/;

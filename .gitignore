@@ -26,3 +26,7 @@ dist-ssr
 # Baselines locais da Fase 1 (não versionar)
 baseline-lint.txt
 baseline-build.txt
+
+# Fase 2 (não versionar): baselines locais e backup real do casal para teste de round-trip
+baseline-*.txt
+tests/fixtures/backup-real.json

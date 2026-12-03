@@ -1,12 +1,12 @@
 import { useEffect, useState } from 'react';
 import { ArrowRightLeft, Plus, Trash2, Wallet } from 'lucide-react';
 import { collection, onSnapshot } from 'firebase/firestore';
-import { dbFabrica } from '../firebaseFabrica';
-import { arredondarBRL, formatBRL, formatarPercentualBR } from '../utils/simulacao';
-import { ESTILOS_BANCO } from '../utils/bancos';
-import { competenciaEmFoco, itensJMPendentes } from '../utils/fatura';
-import { hojeISO as hojeLocalISO } from '../utils/datas';
-import useConfirm from '../hooks/useConfirm';
+import { dbFabrica } from '../../data/firebaseFabrica';
+import { arredondarBRL, formatBRL, formatarPercentualBR } from '../../utils/simulacao';
+import { ESTILOS_BANCO } from '../../utils/bancos';
+import { competenciaEmFoco, itensJMPendentes } from '../../utils/fatura';
+import { hojeISO as hojeLocalISO } from '../../utils/datas';
+import useConfirm from '../../shared/hooks/useConfirm';
 
 const mesAtualISO = () => {
   const hoje = new Date();

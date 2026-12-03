@@ -3,13 +3,13 @@
 import { createElement as h } from 'react';
 import { renderToString } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
-import CartoesTab from '../CartoesTab';
-import InicioTab from '../InicioTab';
-import AlertasVencimento from '../AlertasVencimento';
-import ConfirmarPagamentoModal from '../ConfirmarPagamentoModal';
-import ConfirmDialog from '../ConfirmDialog';
-import ConfirmProvider from '../ConfirmProvider';
-import DoceriaTab from '../DoceriaTab';
+import CartoesTab from '../cartoes/CartoesTab';
+import InicioTab from '../inicio/InicioTab';
+import AlertasVencimento from '../cartoes/AlertasVencimento';
+import ConfirmarPagamentoModal from '../cartoes/ConfirmarPagamentoModal';
+import ConfirmDialog from '../../shared/components/ConfirmDialog';
+import ConfirmProvider from '../../shared/components/ConfirmProvider';
+import DoceriaTab from '../doceria/DoceriaTab';
 import { migrarDadosV2 } from '../../utils/migracaoFaturas';
 import { alertasDeVencimento, resumoDaFatura } from '../../utils/fatura';
 

@@ -1,5 +1,5 @@
 import { AlarmClock, AlertTriangle, CheckCircle2, CircleDashed, CircleDot, History, Lock } from 'lucide-react';
-import { STATUS_FATURA } from '../utils/fatura';
+import { STATUS_FATURA } from '../../utils/fatura';
 
 // Status nunca só por cor: sempre texto + ícone, com fundo sólido legível sobre qualquer cartão.
 const VISUAL = {

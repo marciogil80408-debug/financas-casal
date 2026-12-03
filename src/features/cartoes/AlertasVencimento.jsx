@@ -1,6 +1,6 @@
 import { AlarmClock, AlertTriangle, BellRing, CalendarClock } from 'lucide-react';
-import { formatarCentavos } from '../utils/fatura';
-import { formatarDiaMes } from '../utils/datas';
+import { formatarCentavos } from '../../utils/fatura';
+import { formatarDiaMes } from '../../utils/datas';
 
 const VISUAL = {
   atrasada: { Icone: AlertTriangle, caixa: 'border-rose-500/50 bg-rose-500/15 text-rose-100', botao: 'bg-rose-500 text-white hover:bg-rose-400' },

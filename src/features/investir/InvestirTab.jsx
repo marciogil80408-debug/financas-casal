@@ -1,12 +1,9 @@
 import { useEffect, useEffectEvent, useMemo, useRef, useState } from 'react';
 import { Activity, Globe, Lock, Plus, Save, ShoppingCart, Sliders, Sparkles, Target } from 'lucide-react';
-import {
-  Area, AreaChart, Cell, CartesianGrid, Legend, Pie, PieChart,
-  ResponsiveContainer, Tooltip, XAxis, YAxis
-} from 'recharts';
-import useConfirm from '../hooks/useConfirm';
-import { registrarUsoBrapi } from '../utils/brapiCota';
-import { hojeISO, mesDe, somarDias, somarMeses } from '../utils/datas';
+import useConfirm from '../../shared/hooks/useConfirm';
+import { GraficoAlocacao, GraficoEvolucao, GraficoSimulacao } from '../graficos';
+import { registrarUsoBrapi } from '../../utils/brapiCota';
+import { hojeISO, mesDe, somarDias, somarMeses } from '../../utils/datas';
 import {
   calcularCDIBrutoEstimado,
   calcularMetaReversa,
@@ -14,108 +11,10 @@ import {
   formatarPercentualBR,
   calcularTaxaDiariaCDI,
   formatBRL as formatBRLOriginal,
-} from '../utils/simulacao';
-import { calcularOrdemEquilibrada, formatarInputBRL, mascaraMoedaDigitacao, parseInputBRL } from '../utils/bancos';
+} from '../../utils/simulacao';
+import { calcularOrdemEquilibrada, formatarInputBRL, mascaraMoedaDigitacao, parseInputBRL } from '../../utils/bancos';
 
 
-const SimulacaoTooltip = ({ active, payload, mensal = false, ocultarSaldos = true }) => {
-  if (!active || !payload?.length) return null;
-
-  const { ano, patrimonio, totalAportado, jurosAcumulados } = payload[0].payload;
-  const mostrar = (valor) => ocultarSaldos ? 'R$ •••••' : formatBRLOriginal(valor);
-  const itens = [
-    { nome: 'Patrimônio Total', valor: patrimonio, cor: 'bg-emerald-400' },
-    { nome: 'Total Aportado', valor: totalAportado, cor: 'bg-amber-400' },
-    { nome: 'Juros Acumulados', valor: jurosAcumulados, cor: 'bg-sky-400' },
-  ];
-
-  return (
-    <div className="min-w-52 rounded-xl border border-slate-700 bg-slate-950/95 p-3 shadow-xl">
-      <p className="mb-2 text-xs font-semibold text-slate-300">{mensal ? (ano === 0 ? 'Inicial' : `Mês ${ano}`) : `Ano ${ano}`}</p>
-      <div className="space-y-1.5">
-        {itens.map((item) => (
-          <div key={item.nome} className="flex items-center justify-between gap-4 text-xs">
-            <span className="flex items-center gap-2 text-slate-400">
-              <span className={`h-2 w-2 rounded-full ${item.cor}`} />
-              {item.nome}
-            </span>
-            <span className="font-semibold text-white">{mostrar(item.valor)}</span>
-          </div>
-        ))}
-      </div>
-    </div>
-  );
-};
-
-function SimulacaoChart({ serieAnual, mensal = false, ocultarSaldos = true }) {
-  const serieSegura = useMemo(
-    () => Array.isArray(serieAnual) ? serieAnual.filter((ponto) => ponto && typeof ponto === 'object') : [],
-    [serieAnual]
-  );
-  const anoFinal = Number(serieSegura[serieSegura.length - 1]?.ano) || 0;
-
-  return (
-    <ResponsiveContainer width="100%" height={280} minWidth={0} debounce={80}>
-      <AreaChart data={serieSegura} margin={{ top: 8, right: 8, left: 0, bottom: 4 }}>
-        <defs>
-          <linearGradient id="corPatrimonio" x1="0" y1="0" x2="0" y2="1">
-            <stop offset="5%" stopColor="#10B981" stopOpacity={0.45} />
-            <stop offset="95%" stopColor="#10B981" stopOpacity={0} />
-          </linearGradient>
-        </defs>
-        <CartesianGrid strokeDasharray="3 3" stroke="#1e293b" />
-        <XAxis
-          dataKey="ano"
-          type="number"
-          domain={[0, anoFinal]}
-          ticks={serieSegura.map((ponto) => Number(ponto.ano) || 0)}
-          tickFormatter={(ano) => mensal ? (ano === 0 ? 'Inicial' : `M${ano}`) : `${ano}a`}
-          interval="preserveStartEnd"
-          minTickGap={16}
-          stroke="#64748b"
-          fontSize={11}
-          tickMargin={8}
-        />
-        <YAxis
-          domain={[0, (maximo) => Math.max(maximo * 1.15, 1)]}
-          stroke="#64748b"
-          fontSize={11}
-          tickFormatter={(valor) => `R$${Math.round(valor / 1000)}k`}
-          width={52}
-        />
-        <Tooltip content={<SimulacaoTooltip mensal={mensal} ocultarSaldos={ocultarSaldos} />} />
-        <Legend
-          align="right"
-          verticalAlign="top"
-          height={32}
-          iconType="circle"
-          wrapperStyle={{ fontSize: '11px' }}
-        />
-        <Area
-          type="monotone"
-          dataKey="patrimonio"
-          name="Com Juros Compostos + Reinvestimento"
-          stroke="#10B981"
-          strokeWidth={3}
-          fill="url(#corPatrimonio)"
-          activeDot={{ r: 4, strokeWidth: 0 }}
-          isAnimationActive={false}
-        />
-        <Area
-          type="monotone"
-          dataKey="totalAportado"
-          name="Total Aportado (Do Bolso)"
-          stroke="#EAB308"
-          strokeWidth={2}
-          fill="transparent"
-          strokeDasharray="6 5"
-          activeDot={{ r: 3, strokeWidth: 0 }}
-          isAnimationActive={false}
-        />
-      </AreaChart>
-    </ResponsiveContainer>
-  );
-}
 
 const CRIPTO_IDS = { BTC: 'bitcoin', ETH: 'ethereum', SOL: 'solana', XRP: 'ripple', ADA: 'cardano', BNB: 'binancecoin', DOGE: 'dogecoin', USDT: 'tether' };
 const formatarBRL2 = (valor) => `R$ ${new Intl.NumberFormat('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(Number(valor) || 0)}`;
@@ -1049,15 +948,7 @@ export default function InvestirTab({ data = {}, actions = {} }) {
           </div>
           <div className="flex items-center gap-6">
             <div className="w-36 h-36 shrink-0">
-              <ResponsiveContainer width={144} height={144}>
-                <PieChart>
-                  <Pie data={alocacaoData} dataKey="value" innerRadius={38} outerRadius={60} paddingAngle={3} isAnimationActive={false}>
-                    {alocacaoData.map((item, index) => (
-                      <Cell key={index} fill={item.color} />
-                    ))}
-                  </Pie>
-                </PieChart>
-              </ResponsiveContainer>
+              <GraficoAlocacao alocacaoData={alocacaoData} />
             </div>
             <div className="flex-1 space-y-3 text-sm">
               {alocacaoData.map((item) => (
@@ -1409,7 +1300,7 @@ export default function InvestirTab({ data = {}, actions = {} }) {
             <p className="mt-0.5 text-[10px] text-slate-400">{extratoRendas.length} lançamento(s) registrado(s)</p>
           </div>
         </div>
-        <div className="h-64 w-full min-w-0"><ResponsiveContainer width="100%" height={256} minWidth={0}><AreaChart data={graficoEvolucao}><CartesianGrid stroke="#1e293b" strokeDasharray="3 3" /><XAxis dataKey="nome" stroke="#64748b" fontSize={10} /><YAxis stroke="#64748b" fontSize={10} tickFormatter={(valor) => ocultarSaldos ? '•••' : Math.abs(Number(valor)) < 1000 ? `R$ ${Math.round(Number(valor))}` : `R$ ${(Number(valor) / 1000).toLocaleString('pt-BR', { minimumFractionDigits: 1, maximumFractionDigits: 1 })}k`} /><Tooltip formatter={(valor) => ocultarSaldos ? 'R$ •••••' : formatBRL(valor)} /><Legend /><Area type="monotone" dataKey="patrimonio" name={graficoSaldoModo === 'carteira' ? 'Saldo Total (c/ Carteira)' : 'Evolução dos Lançamentos'} stroke="#10B981" strokeWidth={2.5} fill="#10B981" fillOpacity={0.18} isAnimationActive={false} /><Area type="monotone" dataKey="aportado" name="Aportado (Do Bolso)" stroke="#EAB308" fill="transparent" isAnimationActive={false} /><Area type="monotone" dataKey="ganhos" name="Rendimentos + Crescimento" stroke="#38BDF8" fill="#38BDF8" fillOpacity={0.15} isAnimationActive={false} /></AreaChart></ResponsiveContainer></div>
+        <div className="h-64 w-full min-w-0"><GraficoEvolucao graficoEvolucao={graficoEvolucao} graficoSaldoModo={graficoSaldoModo} ocultarSaldos={ocultarSaldos} formatBRL={formatBRL} /></div>
         <form className="grid grid-cols-2 gap-2 sm:grid-cols-5" onSubmit={(event) => { event.preventDefault(); if (onAdicionarExtratoRenda({ ...lancamento, valor: Number(lancamento.valor) })) setLancamento({ ...lancamento, valor: '', observacao: '' }); }}><select value={lancamento.tipo} onChange={(event) => setLancamento((atual) => ({ ...atual, tipo: event.target.value }))} className="rounded-lg border border-slate-700 bg-slate-950 px-2 py-2 text-xs text-white"><option value="aporte">Aporte</option><option value="dividendo">Dividendo</option><option value="rendimento">Rendimento</option></select><input value={lancamento.origem} onChange={(event) => setLancamento((atual) => ({ ...atual, origem: event.target.value }))} placeholder="Origem" className="rounded-lg border border-slate-700 bg-slate-950 px-2 py-2 text-xs text-white" /><input type="number" min="0.01" step="0.01" value={lancamento.valor} onChange={(event) => setLancamento((atual) => ({ ...atual, valor: event.target.value }))} placeholder="Valor R$" className="rounded-lg border border-slate-700 bg-slate-950 px-2 py-2 text-xs text-white" /><input value={lancamento.observacao} onChange={(event) => setLancamento((atual) => ({ ...atual, observacao: event.target.value }))} placeholder="Observação" className="rounded-lg border border-slate-700 bg-slate-950 px-2 py-2 text-xs text-white" /><button type="submit" className="rounded-lg bg-sky-400 px-3 py-2 text-xs font-bold text-slate-950">+ Lançar</button></form>
         <div className="flex gap-2"><select value={extratoFiltro} onChange={(event) => setExtratoFiltro(event.target.value)} className="rounded-lg border border-slate-700 bg-slate-950 px-2 py-2 text-xs text-white"><option value="todos">Todos</option><option value="aportes">Aportes</option><option value="ganhos">Rendimentos & Dividendos</option></select></div>
         <div className="space-y-2">{extratoFiltrado.slice(0, 20).map((item) => <div key={item.id} className="flex items-center justify-between gap-3 rounded-lg border border-slate-800 px-3 py-2 text-xs"><span className="text-slate-300">{item.data} • {item.tipo} • {item.origem}</span><span className="flex items-center gap-2 font-bold text-emerald-300">{mostrarValor(item.valor)}<button type="button" onClick={() => onRemoverExtratoRenda(item.id)} className="text-rose-300">Excluir</button></span></div>)}</div>
@@ -1556,7 +1447,7 @@ export default function InvestirTab({ data = {}, actions = {} }) {
           </div>
 
           <div className="lg:col-span-2 h-72 w-full min-w-0">
-            <SimulacaoChart serieAnual={simulacao.serieAnual} mensal={Number(prazoSimulador) === 1} ocultarSaldos={ocultarSaldos} />
+            <GraficoSimulacao serieAnual={simulacao.serieAnual} mensal={Number(prazoSimulador) === 1} ocultarSaldos={ocultarSaldos} />
           </div>
         </div>
 

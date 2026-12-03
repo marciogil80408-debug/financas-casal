@@ -3,8 +3,8 @@ import {
   ArrowRightLeft, Check, ChevronLeft, ChevronRight, CreditCard, Pencil, Plus, RotateCcw, Shield,
   Trash2, Undo2, Wallet, Wifi, X,
 } from 'lucide-react';
-import { formatBRL } from '../utils/simulacao';
-import { ESTILOS_BANCO, obterTokens } from '../utils/bancos';
+import { formatBRL } from '../../utils/simulacao';
+import { ESTILOS_BANCO, obterTokens } from '../../utils/bancos';
 import {
   chaveFatura,
   competenciaAbertaDoCartao,
@@ -18,10 +18,10 @@ import {
   podeConfirmarPagamento,
   resumoDaFatura,
   rotuloFatura,
-} from '../utils/fatura';
-import { formatarDiaMes, mesDe, somarMeses } from '../utils/datas';
-import { FLAGS } from '../config/flags';
-import useConfirm from '../hooks/useConfirm';
+} from '../../utils/fatura';
+import { formatarDiaMes, mesDe, somarMeses } from '../../utils/datas';
+import { FLAGS } from '../../config/flags';
+import useConfirm from '../../shared/hooks/useConfirm';
 import AlertasVencimento from './AlertasVencimento';
 import StatusFaturaChip from './StatusFaturaChip';
 

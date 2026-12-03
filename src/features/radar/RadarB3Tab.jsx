@@ -1,7 +1,7 @@
 import { useMemo, useState } from 'react';
 import { Edit3, ExternalLink, KeyRound, Plus, RefreshCw, Sparkles } from 'lucide-react';
-import { arredondarBRL, formatBRL, formatarPercentualBR } from '../utils/simulacao';
-import { formatarInputBRL, mascaraMoedaDigitacao, parseInputBRL } from '../utils/bancos';
+import { arredondarBRL, formatBRL, formatarPercentualBR } from '../../utils/simulacao';
+import { formatarInputBRL, mascaraMoedaDigitacao, parseInputBRL } from '../../utils/bancos';
 
 const FILTROS = [
   { id: 'todos', label: 'Todos os Ativos' },

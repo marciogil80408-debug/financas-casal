@@ -1,11 +1,11 @@
 import { useState } from 'react';
 import { AlertTriangle, Check, Minus, Pencil, Plus, ShieldCheck, Sparkles, Store, Trash2, Wallet, X } from 'lucide-react';
-import { arredondarBRL, calcularTaxaDiariaCDI, formatBRL, formatarPercentualBR } from '../utils/simulacao';
-import { ESTILOS_BANCO, LISTA_BANCOS } from '../utils/bancos';
-import { hojeISO as hojeLocalISO } from '../utils/datas';
-import { FLAGS } from '../config/flags';
-import useConfirm from '../hooks/useConfirm';
-import AlertasVencimento from './AlertasVencimento';
+import { arredondarBRL, calcularTaxaDiariaCDI, formatBRL, formatarPercentualBR } from '../../utils/simulacao';
+import { ESTILOS_BANCO, LISTA_BANCOS } from '../../utils/bancos';
+import { hojeISO as hojeLocalISO } from '../../utils/datas';
+import { FLAGS } from '../../config/flags';
+import useConfirm from '../../shared/hooks/useConfirm';
+import AlertasVencimento from '../cartoes/AlertasVencimento';
 
 const META_CASA = 8000;
 const META_RESERVA_PESSOAL = 20000;
