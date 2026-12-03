@@ -2,11 +2,14 @@ import { useState } from 'react';
 import { AlertTriangle, Check, Minus, Pencil, Plus, ShieldCheck, Sparkles, Store, Trash2, Wallet, X } from 'lucide-react';
 import { arredondarBRL, calcularTaxaDiariaCDI, formatBRL, formatarPercentualBR } from '../utils/simulacao';
 import { ESTILOS_BANCO, LISTA_BANCOS } from '../utils/bancos';
+import { hojeISO as hojeLocalISO } from '../utils/datas';
+import { FLAGS } from '../config/flags';
+import useConfirm from '../hooks/useConfirm';
+import AlertasVencimento from './AlertasVencimento';
 
 const META_CASA = 8000;
 const META_RESERVA_PESSOAL = 20000;
 const META_NUBANK = 5000;
-const mesAtualISO = () => { const hoje = new Date(); return `${hoje.getFullYear()}-${String(hoje.getMonth() + 1).padStart(2, '0')}`; };
 const nomeCofrinho = (id) => ({ picpayMarcio121: 'PicPay Márcio 121%', picpayJoelia110: 'Cofrinho 110% CDI', nubankMarcio: 'Nubank Márcio', nubankJoelia: 'Nubank Joélia', mercadoPago: 'Mercado Pago' }[id] || id);
 const BANCO_POR_CONTA = {
   picpayMarcio121: 'PicPay',
@@ -38,8 +41,13 @@ export default function InicioTab({
   onRemoverCofrinhoExtra,
   onAtualizarSaldoCofrinhoExtra,
   onConciliarCofrinhoExtra,
+  hojeISO = hojeLocalISO(),
+  alertasFatura = [],
+  onAbrirPagamento,
   ocultarSaldos = true,
 }) {
+  const confirmar = useConfirm();
+  const mesAtualISO = () => hojeISO.slice(0, 7);
   const contas = dados.contas || {};
   const saldos = {
     picpayMarcio121: Number(contas.picpayMarcio121?.saldo) || 0,
@@ -79,7 +87,8 @@ export default function InicioTab({
     const movimentos = (dados.movimentosCartoes || []).filter((m) => m.cartaoId === cartao.id && m.dataISO?.startsWith(`${mesAtualISO()}-`) && valido(m.id) && !(dados.comprasCartao || []).some((c) => c.id === m.id)).length;
     return total + compras + movimentos + (cartao.picpayContagemManualMes === mesAtualISO() ? Number(cartao.picpayContagemManual) || 0 : 0);
   }, 0);
-  const faturasVencendo = (dados.cartoes || []).filter((cartao) => {
+  // Aviso antigo (substituído por AlertasVencimento); só roda com FLAGS.alertaFaturasLegado.
+  const faturasVencendo = !FLAGS.alertaFaturasLegado ? [] : (dados.cartoes || []).filter((cartao) => {
     if (cartao.ativo === false || !(Number(cartao.gasto) > 0)) return false;
     const hoje = new Date();
     const dia = hoje.getDate();
@@ -232,7 +241,7 @@ export default function InicioTab({
             </div>
             <div className="flex shrink-0 items-center gap-1.5">
               <button type="button" onClick={() => abrirEditarExtra(item)} aria-label={`Editar ${item.apelido}`} className="cursor-pointer rounded-lg border border-slate-600/70 bg-slate-950/60 p-1.5 text-slate-300 hover:text-emerald-300"><Pencil className="h-3.5 w-3.5" /></button>
-              <button type="button" onClick={() => { if (window.confirm(`Excluir o cofrinho "${item.apelido}"?`)) onRemoverCofrinhoExtra?.(item.id); }} aria-label={`Excluir ${item.apelido}`} className="cursor-pointer rounded-lg border border-slate-600/70 bg-slate-950/60 p-1.5 text-slate-300 hover:text-rose-300"><Trash2 className="h-3.5 w-3.5" /></button>
+              <button type="button" onClick={async () => { if (await confirmar({ titulo: 'Excluir cofrinho', mensagem: `Excluir o cofrinho "${item.apelido}"?`, confirmarTexto: 'Excluir', perigo: true })) onRemoverCofrinhoExtra?.(item.id); }} aria-label={`Excluir ${item.apelido}`} className="cursor-pointer rounded-lg border border-slate-600/70 bg-slate-950/60 p-1.5 text-slate-300 hover:text-rose-300"><Trash2 className="h-3.5 w-3.5" /></button>
             </div>
           </div>
           <p className="mt-5 text-2xl font-bold text-white">{mostrarSaldo(saldo)}</p>
@@ -261,6 +270,13 @@ export default function InicioTab({
 
   return (
     <>
+      <AlertasVencimento
+        alertas={alertasFatura}
+        cartoes={dados.cartoes || []}
+        ocultarSaldos={ocultarSaldos}
+        onConfirmarPagamento={onAbrirPagamento}
+      />
+
       <div className="flex justify-end">
         <button type="button" onClick={abrirNovoExtra} className="cursor-pointer rounded-xl bg-sky-400 px-4 py-2 text-xs font-bold text-slate-950 transition hover:bg-sky-300">+ Novo Cofrinho</button>
       </div>

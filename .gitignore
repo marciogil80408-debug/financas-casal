@@ -22,3 +22,7 @@ dist-ssr
 *.njsproj
 *.sln
 *.sw?
+
+# Baselines locais da Fase 1 (não versionar)
+baseline-lint.txt
+baseline-build.txt

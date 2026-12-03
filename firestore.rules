@@ -1,0 +1,25 @@
+rules_version = '2';
+
+// Regras do projeto financas-marcio-joelia (versionadas no repositório).
+// NÃO publicadas automaticamente: revisar e aplicar manualmente no console do Firebase
+// (ou com `firebase deploy --only firestore:rules`, quando o Márcio decidir).
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    function casalAutorizado() {
+      return request.auth != null
+        && request.auth.token.email_verified == true
+        && request.auth.token.email in ['marciogil80408@gmail.com', 'joeliasoares16@gmail.com'];
+    }
+
+    // financas_principais, backup_pre_v2 e demais documentos do casal.
+    match /casal/{docId} {
+      allow read, write: if casalAutorizado();
+    }
+
+    // Qualquer outra coleção/documento: negado.
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

@@ -4,6 +4,9 @@ import { collection, onSnapshot } from 'firebase/firestore';
 import { dbFabrica } from '../firebaseFabrica';
 import { arredondarBRL, formatBRL, formatarPercentualBR } from '../utils/simulacao';
 import { ESTILOS_BANCO } from '../utils/bancos';
+import { competenciaEmFoco, itensJMPendentes } from '../utils/fatura';
+import { hojeISO as hojeLocalISO } from '../utils/datas';
+import useConfirm from '../hooks/useConfirm';
 
 const mesAtualISO = () => {
   const hoje = new Date();
@@ -23,8 +26,10 @@ export default function DoceriaTab({
   comprasCartao = [],
   onAtualizarCaixaGiro,
   onFazerAcertoJM,
+  hojeISO = hojeLocalISO(),
   ocultarSaldos = true,
 }) {
+  const confirmar = useConfirm();
   const [mesSelecionado, setMesSelecionado] = useState(mesAtualISO);
   const [valorRetirada, setValorRetirada] = useState('');
   const [destinoProLabore, setDestinoProLabore] = useState('nubankMarcio');
@@ -120,21 +125,18 @@ export default function DoceriaTab({
   const compraEhDoceria = (compra) => (
     compra?.centroCusto === 'JM Docinhos' || compra?.reembolsoJM === true || compra?.reembolso === 'JM Docinhos'
   );
-  const compraDoceriaEmAberto = (compra) => (
-    compraEhDoceria(compra) &&
-    compra?.reembolsadoMes !== mesAtual &&
-    (compra?.tipo === 'parcelada'
-      ? Number(compra.parcelaAtual) <= Number(compra.totalParcelas)
-      : compra?.dataISO?.startsWith(`${mesAtual}-`))
-  );
+  // Ciclo real (Fase 1): dívida da JM = itens da JM ainda não acertados na fatura em foco do cartão.
   const dividasDoceria = cartoes
     .filter((cartao) => cartao?.ativo !== false)
-    .map((cartao) => ({
-      cartao,
-      compras: comprasCartao.filter((compra) => (
-        compra?.cartaoId === cartao.id && compraDoceriaEmAberto(compra)
-      )),
-    }))
+    .map((cartao) => {
+      const competencia = competenciaEmFoco({ cartao, compras: comprasCartao, faturas: dados.faturas, hojeISO });
+      const itens = itensJMPendentes(comprasCartao, cartao.id, competencia, compraEhDoceria);
+      return {
+        cartao,
+        competencia,
+        compras: itens.map((item) => ({ ...item.compra, parcelaNaFatura: item.parcela })),
+      };
+    })
     .map((item) => ({
       ...item,
       total: item.compras.reduce((total, compra) => total + (Number(compra.valorParcela) || 0), 0),
@@ -210,7 +212,7 @@ export default function DoceriaTab({
   const pagarDividaDoceria = (item, campo) => {
     const disponivel = campo === 'combinar' ? caixaGiroTotal : Number(dados[campo] || 0);
     if (item.total > disponivel) return;
-    onFazerAcertoJM?.(item.cartao.id, campo);
+    onFazerAcertoJM?.(item.cartao.id, campo, item.competencia);
   };
 
   const salvarReceita = () => {
@@ -238,9 +240,9 @@ export default function DoceriaTab({
     setPercentualReinvestir(String(receita.percentualReinvestir ?? 50));
   };
 
-  const confirmarVendaPrecificada = () => {
+  const confirmarVendaPrecificada = async () => {
     if (!produto.trim() || precoVendaTotal <= 0) return;
-    if (!window.confirm(`Registrar ${mostrarSaldo(precoVendaTotal)} de faturamento para "${produto.trim()}" no Caixa da Doceria?`)) return;
+    if (!(await confirmar({ titulo: 'Registrar venda', mensagem: `Registrar ${mostrarSaldo(precoVendaTotal)} de faturamento para "${produto.trim()}" no Caixa da Doceria?`, confirmarTexto: 'Registrar' }))) return;
     onRegistrarVenda(produto.trim(), precoVendaTotal);
   };
 
@@ -323,7 +325,7 @@ export default function DoceriaTab({
           <p className="rounded-xl border border-slate-800 bg-slate-950/50 p-5 text-sm text-slate-400">Nenhuma compra da Doceria pendente nos cartões</p>
         ) : (
           <div className="space-y-3">
-            {dividasDoceria.map(({ cartao, compras, total }) => {
+            {dividasDoceria.map(({ cartao, compras, total, competencia }) => {
               const estilo = ESTILOS_BANCO[cartao.modelo] || ESTILOS_BANCO.Outros;
               const tituloCartao = `${cartao.titular || 'Titular'} • ${cartao.modelo || 'Banco'}`;
               const apelidoExtra = nomeCartao(cartao);
@@ -342,16 +344,16 @@ export default function DoceriaTab({
                 <div className="mt-3 space-y-2 border-t border-slate-800 pt-3">
                   {compras.map((compra) => (
                     <div key={compra.id} className="flex flex-wrap items-center justify-between gap-2 text-xs">
-                      <span className="text-slate-300">{compra.descricao} • {compra.tipo === 'parcelada' ? `${compra.parcelaAtual}/${compra.totalParcelas}` : compra.dataISO}</span>
+                      <span className="text-slate-300">{compra.descricao} • {compra.tipo === 'parcelada' ? `${compra.parcelaNaFatura}/${compra.totalParcelas}` : compra.dataISO}</span>
                       <span className="font-semibold text-white">{mostrarSaldo(compra.valorParcela)}</span>
                     </div>
                   ))}
-                   <select defaultValue="combinado" onChange={(event) => pagarDividaDoceria({ cartao, total }, event.target.value)} className="mt-2 rounded-lg border border-slate-700 bg-slate-950 px-2 py-2 text-xs text-slate-200">
+                   <select defaultValue="combinado" onChange={(event) => pagarDividaDoceria({ cartao, total, competencia }, event.target.value)} className="mt-2 rounded-lg border border-slate-700 bg-slate-950 px-2 py-2 text-xs text-slate-200">
                      <option value="combinado">Combinar os 2</option>
                      <option value="picpayDiaADiaDoceria">PicPay Dia a Dia</option>
                      <option value="mercadoPagoDoceria">Mercado Pago Joélia</option>
                    </select>
-                   <button type="button" onClick={() => pagarDividaDoceria({ cartao, total }, 'combinado')} className="mt-2 flex items-center gap-1 rounded-lg bg-amber-400 px-3 py-2 text-xs font-bold text-slate-950">
+                   <button type="button" onClick={() => pagarDividaDoceria({ cartao, total, competencia }, 'combinado')} className="mt-2 flex items-center gap-1 rounded-lg bg-amber-400 px-3 py-2 text-xs font-bold text-slate-950">
                     <ArrowRightLeft className="h-3.5 w-3.5" /> Pagar / Quitar da Doceria
                   </button>
                 </div>

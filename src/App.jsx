@@ -1,9 +1,9 @@
-import { Component, lazy, Suspense, useState, useEffect, useMemo, useRef } from 'react';
+import { Component, lazy, Suspense, useCallback, useState, useEffect, useMemo, useRef } from 'react';
 import {
   Home, CreditCard, Store, TrendingUp, Sparkles, Plus, Download, X, CheckCircle2,
   Cloud, LogOut, LoaderCircle, Eye, EyeOff
 } from 'lucide-react';
-import { doc, onSnapshot, setDoc } from 'firebase/firestore';
+import { doc, onSnapshot, runTransaction } from 'firebase/firestore';
 import {
   getRedirectResult, onAuthStateChanged, signInWithPopup, signInWithRedirect, signOut
 } from 'firebase/auth';
@@ -19,6 +19,34 @@ import {
   obterMetasAlocacaoNivel,
 } from './utils/simulacao';
 import { calcularOrdemEquilibrada } from './utils/bancos';
+import { competenciaInicialParaCompra, migrarDadosV2 } from './utils/migracaoFaturas';
+import {
+  adicionarPagamento,
+  chaveFatura,
+  competenciaAbertaDoCartao,
+  alertasDeVencimento,
+  competenciaEmFoco,
+  formatarCentavos,
+  fromCentavos,
+  idPagamento,
+  itensDaFatura,
+  itensJMPendentes,
+  parcelaCorrenteDaCompra,
+  removerUltimoPagamento,
+  resumoDaFatura,
+  toCentavos,
+} from './utils/fatura';
+import useHoje from './hooks/useHoje';
+import {
+  automaticaBloqueadaPorCota,
+  formatarUsoBrapi,
+  lerUsoBrapi,
+  marcarBuscaAutomatica,
+  podeBuscarAutomaticamente,
+  registrarUsoBrapi,
+} from './utils/brapiCota';
+import useConfirm from './hooks/useConfirm';
+import ConfirmarPagamentoModal from './components/ConfirmarPagamentoModal';
 import InicioTab from './components/InicioTab';
 const CartoesTab = lazy(() => import('./components/CartoesTab'));
 const DoceriaTab = lazy(() => import('./components/DoceriaTab'));
@@ -36,6 +64,8 @@ class TabErrorBoundary extends Component {
 }
 
 const COUPLE_DOC_ID = 'marcio_joelia_v2';
+// Taxa real anual (% a.a.) usada no Simulador Renda Futura.
+const TAXA_REAL_SIMULADOR = 6.8;
 const ALLOWED_EMAILS = ['marciogil80408@gmail.com', 'joeliasoares16@gmail.com'];
 const LOCAL_DATA_KEY = `${COUPLE_DOC_ID}_dados`;
 const LOCAL_ASSETS_KEY = `${COUPLE_DOC_ID}_ativos`;
@@ -56,11 +86,36 @@ const loadLocalState = () => {
     }
   };
 
-  return {
-    dados: normalizarDados(load(LOCAL_DATA_KEY, INITIAL_DATA)),
+  const dadosSalvos = load(LOCAL_DATA_KEY, null);
+  const { dados, migrou } = normalizarDadosComMigracao(dadosSalvos || INITIAL_DATA);
+  if (migrou && dadosSalvos) {
+    salvarBackupPreV2Local({ dados: dadosSalvos, ativos: load(LOCAL_ASSETS_KEY, null) });
+  }
+  const estado = {
+    dados,
     ativos: normalizarAtivos(load(LOCAL_ASSETS_KEY, INITIAL_ATIVOS)),
   };
+  // Propriedade não enumerável: não entra no JSON comparado com o estado sincronizado.
+  Object.defineProperty(estado, 'migrou', { value: migrou, enumerable: false });
+  return estado;
 };
+
+const BACKUP_PRE_V2_KEY = 'financas_backup_pre_v2';
+// Cópia do estado ANTES da primeira migração para o schema v2 (grava só uma vez).
+const salvarBackupPreV2Local = (estadoAntigo) => {
+  try {
+    if (localStorage.getItem(BACKUP_PRE_V2_KEY) !== null) return;
+    localStorage.setItem(BACKUP_PRE_V2_KEY, JSON.stringify({ salvoEm: new Date().toISOString(), ...estadoAntigo }));
+  } catch (error) {
+    console.error('Não foi possível salvar o backup pré-v2 local.', error);
+  }
+};
+const salvarBackupPreV2Nuvem = (estadoAntigo, email) => runTransaction(db, async (transacao) => {
+  const referencia = doc(db, 'casal', 'backup_pre_v2');
+  const existente = await transacao.get(referencia);
+  if (existente.exists()) return;
+  transacao.set(referencia, { ...estadoAntigo, salvoEm: new Date().toISOString(), salvoPor: email || '' });
+}).catch((error) => console.error('Não foi possível salvar o backup pré-v2 na nuvem.', error));
 
 const saveLocalState = ({ dados, ativos }) => {
   try {
@@ -166,7 +221,7 @@ const normalizarCategoriaCartao = (categoria) => (
     : CATEGORIAS_CARTAO.includes(categoria) ? categoria : 'Outros'
 );
 
-const normalizarDados = (dados) => {
+const normalizarDadosBase = (dados) => {
   const dadosComPadrao = { ...INITIAL_DATA, ...(dados || {}) };
   const contasSalvas = dados?.contas && typeof dados.contas === 'object' &&
     !Array.isArray(dados.contas) ? dados.contas : null;
@@ -486,6 +541,13 @@ const normalizarDados = (dados) => {
   };
 };
 
+// Normaliza e aplica a migração idempotente para o schema v2 (ciclo real da fatura).
+const normalizarDadosComMigracao = (dados) => {
+  const { dados: migrados, mudou } = migrarDadosV2(normalizarDadosBase(dados), dataAtualISO());
+  return { dados: migrados, migrou: mudou };
+};
+const normalizarDados = (dados) => normalizarDadosComMigracao(dados).dados;
+
 // Carteira monitorada no Radar B3 (posição inicial real + ativos-alvo da estratégia)
 const INITIAL_ATIVOS = [
   { ticker: 'VGIR11', tipo: 'fiis', setor: 'Papel (CDI)', cotas: 43, pm: 8.70, preco: 7.95, variacao: -0.45, vp: 9.65, dyAnual: 13.8, teto: 9.65 },
@@ -560,6 +622,152 @@ const NOMES_CLASSES_INVESTIMENTO = {
   };
 }; */
 
+// Ajuste de saldo das contas do casal (mesma regra dos botões Colocar/Retirar do Início).
+const aplicarSaldoConta = (prev, campo, saldo) => {
+  const contas = prev.contas || INITIAL_DATA.contas;
+  if (campo === 'picpayMarcio121') {
+    return {
+      ...prev,
+      reservaPicPay: saldo,
+      contas: {
+        ...contas,
+        picpayMarcio121: { ...contas.picpayMarcio121, saldo },
+      },
+    };
+  }
+  if (campo === 'nubankMarcio' || campo === 'nubankJoelia') {
+    const nubank = { ...contas[campo], saldo };
+    const nubankMarcio = campo === 'nubankMarcio' ? nubank : contas.nubankMarcio;
+    const nubankJoelia = campo === 'nubankJoelia' ? nubank : contas.nubankJoelia;
+    return {
+      ...prev,
+      nubankSaldo: Number(nubankMarcio.saldo) + Number(nubankJoelia.saldo),
+      contas: { ...contas, nubankMarcio, nubankJoelia },
+    };
+  }
+  if (campo === 'mercadoPago') {
+    return {
+      ...prev,
+      mercadoPagoSaldo: saldo,
+      contas: { ...contas, mercadoPago: { ...contas.mercadoPago, saldo } },
+    };
+  }
+  if (campo === 'picpayJoelia110') {
+    return {
+      ...prev,
+      contas: { ...contas, picpayJoelia110: { ...contas.picpayJoelia110, saldo } },
+    };
+  }
+  if (campo === 'picpayJMDocinhos') {
+    return {
+      ...prev,
+      doceriaSaldo: saldo,
+      contas: { ...contas, picpayJMDocinhos: { ...contas.picpayJMDocinhos, saldo } },
+    };
+  }
+  return prev;
+};
+
+const CONTAS_CAIXA_GIRO = ['picpayDiaADiaDoceria', 'mercadoPagoDoceria'];
+const PREFIXO_COFRINHO_EXTRA = 'extra:';
+// Contas e cofrinhos que podem pagar uma fatura (id, nome, saldo em reais).
+const listarContasOrigem = (dados) => [
+  { id: 'nubankMarcio', nome: 'Nubank Márcio', saldo: dados?.contas?.nubankMarcio?.saldo },
+  { id: 'nubankJoelia', nome: 'Nubank Joélia', saldo: dados?.contas?.nubankJoelia?.saldo },
+  { id: 'picpayMarcio121', nome: 'PicPay Márcio 121%', saldo: dados?.contas?.picpayMarcio121?.saldo },
+  { id: 'picpayJoelia110', nome: 'Cofrinho 110% CDI (Joélia)', saldo: dados?.contas?.picpayJoelia110?.saldo },
+  { id: 'mercadoPago', nome: 'Mercado Pago', saldo: dados?.contas?.mercadoPago?.saldo },
+  { id: 'picpayJMDocinhos', nome: 'PicPay JM Docinhos', saldo: dados?.doceriaSaldo },
+  { id: 'picpayDiaADiaDoceria', nome: 'Caixa de Giro — PicPay Dia a Dia', saldo: dados?.picpayDiaADiaDoceria },
+  { id: 'mercadoPagoDoceria', nome: 'Caixa de Giro — Mercado Pago Joélia', saldo: dados?.mercadoPagoDoceria },
+  ...(Array.isArray(dados?.cofrinhosExtras) ? dados.cofrinhosExtras : [])
+    .filter((item) => item && item.ativo !== false)
+    .map((item) => ({ id: `${PREFIXO_COFRINHO_EXTRA}${item.id}`, nome: `${item.apelido} (${item.banco})`, saldo: item.saldo })),
+].map((conta) => ({ ...conta, saldo: Number(conta.saldo) || 0 }));
+const lerSaldoOrigem = (dados, origem) => listarContasOrigem(dados).find((conta) => conta.id === origem)?.saldo ?? null;
+const aplicarSaldoOrigem = (prev, origem, saldo) => {
+  const valor = Math.max(0, arredondarBRL(saldo));
+  if (String(origem).startsWith(PREFIXO_COFRINHO_EXTRA)) {
+    const id = String(origem).slice(PREFIXO_COFRINHO_EXTRA.length);
+    return { ...prev, cofrinhosExtras: (prev.cofrinhosExtras || []).map((item) => String(item.id) === id ? { ...item, saldo: valor } : item) };
+  }
+  if (CONTAS_CAIXA_GIRO.includes(origem)) return { ...prev, [origem]: valor };
+  return aplicarSaldoConta(prev, origem, valor);
+};
+
+// Rendimento do CDI acumulado desde a última atualização (dias úteis). Puro: lê tudo de `prev`.
+const aplicarRendimentoCDI = (prev, hoje) => {
+  if (!prev.ultimaAtualizacaoCDI) return { ...prev, ultimaAtualizacaoCDI: hoje };
+  const diasUteis = contarDiasUteisEntre(prev.ultimaAtualizacaoCDI, hoje);
+  if (diasUteis <= 0) return prev;
+  const selicAtual = Number(prev.selicAtual) || 0;
+  const comprasPicPayMes = (prev.comprasCartao || []).filter((compra) => compra.dataISO?.startsWith(`${hoje.slice(0, 7)}-`) && compra.centroCusto !== 'JM Docinhos').length;
+  const taxa = (saldo, percentual) => arredondarBRL((Number(saldo) || 0) * (Math.pow(1 + calcularTaxaDiariaCDI(selicAtual, percentual), diasUteis) - 1));
+  const rendimentoFaixa = (saldo, limite, percentualLimite, percentualExcedente) => taxa(Math.min(Number(saldo) || 0, limite), percentualLimite) + taxa(Math.max(0, (Number(saldo) || 0) - limite), percentualExcedente);
+  const contas = prev.contas || INITIAL_DATA.contas;
+  const percentPicPay = contas.picpayMarcio121?.regra121CumpridaMes ? 121 : 102;
+  const percentJM = comprasPicPayMes >= 10 ? 110 : 102;
+  const ganhos = {
+    picpayMarcio121: taxa(contas.picpayMarcio121?.saldo, percentPicPay),
+    picpayJMDocinhos: taxa(contas.picpayJMDocinhos?.saldo, percentJM),
+    picpayJoelia110: taxa(contas.picpayJoelia110?.saldo, 110),
+    nubankMarcio: taxa(contas.nubankMarcio?.saldo, 100),
+    nubankJoelia: taxa(contas.nubankJoelia?.saldo, 100),
+    mercadoPago: rendimentoFaixa(contas.mercadoPago?.saldo, 20000, 105, 100),
+    picpayDiaADiaDoceria: taxa(prev.picpayDiaADiaDoceria, 100),
+    mercadoPagoDoceria: rendimentoFaixa(prev.mercadoPagoDoceria, 20000, 105, 100),
+  };
+  const extras = Array.isArray(prev.cofrinhosExtras) ? prev.cofrinhosExtras : [];
+  const ganhosExtras = Object.fromEntries(extras.map((item) => [item.id, taxa(item.saldo, item.percentualCDI)]));
+  const contasAtualizadas = Object.fromEntries(Object.entries(contas).map(([id, conta]) => [
+    id,
+    conta && typeof conta === 'object' && 'saldo' in conta ? { ...conta, saldo: arredondarBRL((Number(conta.saldo) || 0) + (ganhos[id] || 0)) } : conta,
+  ]));
+  const ganhoPessoalTotal = arredondarBRL(ganhos.picpayMarcio121 + ganhos.picpayJoelia110 + ganhos.nubankMarcio + ganhos.nubankJoelia + ganhos.mercadoPago + extras.filter((item) => item.categoria === 'pessoal' && item.ativo !== false).reduce((total, item) => total + (ganhosExtras[item.id] || 0), 0));
+  const id = `cdi-${hoje}`;
+  const jaLancado = (prev.extratoRendas || []).some((item) => item.id === id);
+  return {
+    ...prev,
+    reservaPicPay: contasAtualizadas.picpayMarcio121.saldo,
+    doceriaSaldo: contasAtualizadas.picpayJMDocinhos.saldo,
+    mercadoPagoSaldo: contasAtualizadas.mercadoPago.saldo,
+    nubankSaldo: arredondarBRL(contasAtualizadas.nubankMarcio.saldo + contasAtualizadas.nubankJoelia.saldo),
+    picpayDiaADiaDoceria: arredondarBRL((Number(prev.picpayDiaADiaDoceria) || 0) + ganhos.picpayDiaADiaDoceria),
+    mercadoPagoDoceria: arredondarBRL((Number(prev.mercadoPagoDoceria) || 0) + ganhos.mercadoPagoDoceria),
+    contas: contasAtualizadas,
+    cofrinhosExtras: extras.map((item) => ({ ...item, saldo: arredondarBRL((Number(item.saldo) || 0) + (ganhosExtras[item.id] || 0)) })),
+    ultimaAtualizacaoCDI: hoje,
+    extratoRendas: ganhoPessoalTotal > 0.01 && !jaLancado
+      ? [{ id, data: hoje, tipo: 'rendimento', origem: 'Cofrinhos CDI (Automático)', categoria: 'Cofrinhos pessoais', valor: ganhoPessoalTotal, observacao: `${diasUteis} dia(s) útil(eis) • Selic ${selicAtual}%` }, ...(prev.extratoRendas || [])]
+      : prev.extratoRendas || [],
+  };
+};
+
+const nomeDoAutor = (email) => {
+  const texto = String(email || '').toLowerCase();
+  if (texto.startsWith('marcio')) return 'Márcio';
+  if (texto.startsWith('joelia')) return 'Joélia';
+  return texto || 'Outra pessoa';
+};
+const mensagemConflito = (remoto) => (
+  `${nomeDoAutor(remoto?.dados?.atualizadoPor)} acabou de atualizar — sua última ação não foi salva, refaça.`
+);
+
+/**
+ * Grava { dados, ativos } só se a rev remota ainda for revBase (ninguém gravou no meio).
+ * Grava rev = revBase + 1, atualizadoPor e idGravacao (para reconhecer o próprio eco no onSnapshot).
+ */
+const gravarComGuardaRev = (estado, revBase, email, idGravacao) => runTransaction(db, async (transacao) => {
+  const referencia = doc(db, 'casal', 'financas_principais');
+  const atual = await transacao.get(referencia);
+  const remoto = atual.exists() ? atual.data() : null;
+  const revRemoto = Number(remoto?.dados?.rev) || 0;
+  if (remoto && revRemoto !== revBase) return { conflito: true, remoto };
+  const rev = revBase + 1;
+  transacao.set(referencia, { ...estado, dados: { ...estado.dados, rev, atualizadoPor: email, idGravacao } });
+  return { conflito: false, rev };
+});
+
 export default function App() {
   const [aba, setAba] = useState('inicio');
   const [usuario, setUsuario] = useState(null);
@@ -578,8 +786,17 @@ export default function App() {
   const [erroBackup, setErroBackup] = useState('');
   const backupInputRef = useRef(null);
   const estadoSincronizado = useRef(null);
-  const gravacoesPendentes = useRef(0);
   const cdiProcessadoRef = useRef(false);
+  const hoje = useHoje();
+  const confirmar = useConfirm();
+  const [pagamentoAberto, setPagamentoAberto] = useState(null);
+  const [pedidoFocoCartao, setPedidoFocoCartao] = useState(null);
+  const [avisoConflito, setAvisoConflito] = useState('');
+  // Guarda de revisão do documento casal/financas_principais (ver gravarComGuardaRev).
+  const revBaseRef = useRef(0);
+  const filaGravacaoRef = useRef(null);
+  const gravandoRef = useRef(false);
+  const minhasGravacoesRef = useRef([]);
 
   // Radar B3 & API Brapi
   const [brapiToken, setBrapiToken] = useState(() => localStorage.getItem('brapi_token_v1') || '');
@@ -612,7 +829,6 @@ export default function App() {
   // Simulador Renda Futura
   const [aporteSimulador, setAporteSimulador] = useState(INITIAL_DATA.aporteMensalBase);
   const [prazoSimulador, setPrazoSimulador] = useState(20);
-  const taxaReal = 6.8;
   const [tipoMeta, setTipoMeta] = useState('rendaVitalicia');
   const [valorMeta, setValorMeta] = useState(10000);
   const usuarioAutorizado = Boolean(
@@ -620,12 +836,13 @@ export default function App() {
   );
   const usuarioUid = usuario?.uid ?? null;
 
-  useEffect(() => {
+  // O simulador acompanha o aporte padrão salvo sempre que ele muda (ajuste no render, sem efeito).
+  const [aporteBaseAcompanhado, setAporteBaseAcompanhado] = useState(dados.aporteMensalBase);
+  if (dados.aporteMensalBase !== aporteBaseAcompanhado) {
+    setAporteBaseAcompanhado(dados.aporteMensalBase);
     const aportePadrao = Number(dados.aporteMensalBase);
-    if (Number.isFinite(aportePadrao) && aportePadrao >= 0) {
-      setAporteSimulador((atual) => atual === aportePadrao ? atual : aportePadrao);
-    }
-  }, [dados.aporteMensalBase]);
+    if (Number.isFinite(aportePadrao) && aportePadrao >= 0) setAporteSimulador(aportePadrao);
+  }
 
   useEffect(() => {
     let ativo = true;
@@ -725,7 +942,12 @@ export default function App() {
         throw new Error('O arquivo não contém dados e ativos em um formato válido.');
       }
 
-      if (!window.confirm('Restaurar este backup substituirá os dados atuais do casal. Deseja continuar?')) return;
+      if (!(await confirmar({
+        titulo: 'Restaurar backup',
+        mensagem: 'Restaurar este backup substituirá os dados atuais do casal. Deseja continuar?',
+        confirmarTexto: 'Restaurar',
+        perigo: true,
+      }))) return;
       const estado = {
         dados: normalizarDados(backup.dados),
         ativos: backup.ativos,
@@ -748,6 +970,63 @@ export default function App() {
     }
   };
 
+  // Aplica um documento remoto (normalizado + migrado) ao estado local e guarda a rev conhecida.
+  const aplicarEstadoRemoto = useCallback((remoto) => {
+    const { dados: dadosRemotos, migrou } = normalizarDadosComMigracao(remoto?.dados);
+    if (migrou) {
+      salvarBackupPreV2Local(remoto);
+      salvarBackupPreV2Nuvem(remoto, auth.currentUser?.email);
+    }
+    const estado = {
+      dados: dadosRemotos,
+      ativos: normalizarAtivos(remoto?.ativos),
+    };
+    revBaseRef.current = Number(remoto?.dados?.rev) || 0;
+    // Se acabou de migrar, deixa o efeito de gravação salvar a versão migrada na nuvem.
+    estadoSincronizado.current = migrou ? null : JSON.stringify(estado);
+    saveLocalState(estado);
+    setDados(estado.dados);
+    setAtivos(normalizarAtivos(estado.ativos));
+  }, []);
+
+  // Grava na nuvem, uma gravação por vez, sempre a versão local mais recente da fila.
+  // Guarda de revisão: se outro celular gravou antes, não sobrescreve — aplica o remoto e avisa.
+  const processarFilaGravacao = useCallback(async () => {
+    if (gravandoRef.current) return;
+    gravandoRef.current = true;
+    const timerIndicador = window.setTimeout(() => setSalvandoNuvem(true), 0);
+    try {
+      while (filaGravacaoRef.current) {
+        const estado = filaGravacaoRef.current;
+        filaGravacaoRef.current = null;
+        const idGravacao = `${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+        minhasGravacoesRef.current = [...minhasGravacoesRef.current.slice(-19), idGravacao];
+        let resultado;
+        try {
+          resultado = await gravarComGuardaRev(estado, revBaseRef.current, auth.currentUser?.email || '', idGravacao);
+        } catch (error) {
+          console.error('Não foi possível salvar no Firestore; os dados locais foram mantidos.', error);
+          // Mantém a pendência (sem perder uma versão mais nova que chegou durante a tentativa).
+          if (!filaGravacaoRef.current) filaGravacaoRef.current = estado;
+          setFirebaseConectado(false);
+          break;
+        }
+        if (resultado.conflito) {
+          filaGravacaoRef.current = null;
+          aplicarEstadoRemoto(resultado.remoto);
+          setAvisoConflito(mensagemConflito(resultado.remoto));
+          break;
+        }
+        revBaseRef.current = resultado.rev;
+        setFirebaseConectado(true);
+      }
+    } finally {
+      window.clearTimeout(timerIndicador);
+      gravandoRef.current = false;
+      setSalvandoNuvem(false);
+    }
+  }, [aplicarEstadoRemoto]);
+
   // Carregamento inicial e sincronização em tempo real com fallback local.
   useEffect(() => {
     if (!usuarioAutorizado || !usuarioUid) {
@@ -756,10 +1035,13 @@ export default function App() {
 
     const referencia = doc(db, 'casal', 'financas_principais');
     let ativo = true;
+    revBaseRef.current = 0;
+    filaGravacaoRef.current = null;
 
     const aplicarEstadoLocal = () => {
       const local = loadLocalState();
-      estadoSincronizado.current = JSON.stringify(local);
+      // Se acabou de migrar, deixa o efeito de gravação salvar a versão migrada.
+      estadoSincronizado.current = local.migrou ? null : JSON.stringify(local);
       setDados(local.dados);
       setAtivos(normalizarAtivos(local.ativos));
       setFirebaseConectado(false);
@@ -773,14 +1055,22 @@ export default function App() {
         if (!ativo) return;
         if (snapshot.exists()) {
           const remoto = snapshot.data();
-          const estado = {
-            dados: normalizarDados(remoto.dados),
-            ativos: normalizarAtivos(remoto.ativos),
-          };
-          estadoSincronizado.current = JSON.stringify(estado);
-          saveLocalState(estado);
-          setDados(estado.dados);
-          setAtivos(normalizarAtivos(estado.ativos));
+          const revRemoto = Number(remoto?.dados?.rev) || 0;
+          const ehMinha = minhasGravacoesRef.current.includes(remoto?.dados?.idGravacao);
+          const temPendencia = gravandoRef.current || Boolean(filaGravacaoRef.current);
+          if (temPendencia) {
+            if (ehMinha || revRemoto === revBaseRef.current) {
+              // Eco da nossa gravação (ou versão já conhecida): mantém o que está na tela.
+              if (ehMinha) revBaseRef.current = Math.max(revBaseRef.current, revRemoto);
+              setFirebaseConectado(true);
+              if (!gravandoRef.current) processarFilaGravacao();
+              return;
+            }
+            // Outro celular gravou enquanto havia alteração local não salva: o remoto vence e avisamos.
+            filaGravacaoRef.current = null;
+            setAvisoConflito(mensagemConflito(remoto));
+          }
+          aplicarEstadoRemoto(remoto);
           setFirebaseConectado(true);
           setUidDadosCarregados(usuarioUid);
           setHidratado(true);
@@ -790,7 +1080,7 @@ export default function App() {
         const local = loadLocalState();
         estadoSincronizado.current = null;
         setDados(local.dados);
-      setAtivos(normalizarAtivos(local.ativos));
+        setAtivos(normalizarAtivos(local.ativos));
         setFirebaseConectado(true);
         setUidDadosCarregados(usuarioUid);
         setHidratado(true);
@@ -804,20 +1094,26 @@ export default function App() {
     const listenerLocal = (event) => {
       if (event.key !== LOCAL_DATA_KEY && event.key !== LOCAL_ASSETS_KEY) return;
       const local = loadLocalState();
-      estadoSincronizado.current = JSON.stringify(local);
+      estadoSincronizado.current = local.migrou ? null : JSON.stringify(local);
       setDados(local.dados);
       setAtivos(normalizarAtivos(local.ativos));
     };
+    // Voltou a internet com alteração pendente: tenta gravar de novo.
+    const aoVoltarOnline = () => {
+      if (filaGravacaoRef.current) processarFilaGravacao();
+    };
     window.addEventListener('storage', listenerLocal);
+    window.addEventListener('online', aoVoltarOnline);
 
     return () => {
       ativo = false;
       unsubscribe();
       window.removeEventListener('storage', listenerLocal);
+      window.removeEventListener('online', aoVoltarOnline);
     };
-  }, [usuarioAutorizado, usuarioUid]);
+  }, [usuarioAutorizado, usuarioUid, aplicarEstadoRemoto, processarFilaGravacao]);
 
-  // Persiste alterações no Firestore e mantém uma cópia local de contingência.
+  // Persiste alterações: cópia local sempre; nuvem pela fila com guarda de revisão.
   useEffect(() => {
     if (!usuarioAutorizado || !usuarioUid || uidDadosCarregados !== usuarioUid || !hidratado) return;
     const estado = { dados, ativos };
@@ -826,82 +1122,22 @@ export default function App() {
 
     estadoSincronizado.current = serializado;
     saveLocalState(estado);
+    filaGravacaoRef.current = estado;
     if (!firebaseConectado) return;
+    // Gravação na nuvem é assíncrona (sistema externo); a fila roda fora do corpo do efeito.
+    queueMicrotask(processarFilaGravacao);
+  }, [dados, ativos, hidratado, firebaseConectado, usuarioAutorizado, usuarioUid, uidDadosCarregados, processarFilaGravacao]);
 
-    gravacoesPendentes.current += 1;
-    const timerIndicador = window.setTimeout(() => {
-      if (gravacoesPendentes.current > 0) setSalvandoNuvem(true);
-    }, 0);
-    setDoc(doc(db, 'casal', 'financas_principais'), estado)
-      .then(() => setFirebaseConectado(true))
-      .catch((error) => {
-        console.error('Não foi possível salvar no Firestore; os dados locais foram mantidos.', error);
-        setFirebaseConectado(false);
-      })
-      .finally(() => {
-        window.clearTimeout(timerIndicador);
-        gravacoesPendentes.current = Math.max(0, gravacoesPendentes.current - 1);
-        if (gravacoesPendentes.current === 0) setSalvandoNuvem(false);
-      });
-  }, [dados, ativos, hidratado, firebaseConectado, usuarioAutorizado, usuarioUid, uidDadosCarregados]);
-
+  // Atualiza o rendimento do CDI uma única vez por sessão, depois que os dados são hidratados.
   useEffect(() => {
     if (!hidratado || cdiProcessadoRef.current) return;
     cdiProcessadoRef.current = true;
-    const hoje = dataAtualISO();
-    if (!dados.ultimaAtualizacaoCDI) {
-      setDados((prev) => ({ ...prev, ultimaAtualizacaoCDI: hoje }));
-      return;
-    }
-    const diasUteis = contarDiasUteisEntre(dados.ultimaAtualizacaoCDI, hoje);
-    if (diasUteis <= 0) return;
-    const selicAtual = Number(dados.selicAtual) || 0;
-    const comprasPicPayMes = (dados.comprasCartao || []).filter((compra) => compra.dataISO?.startsWith(`${hoje.slice(0, 7)}-`) && compra.centroCusto !== 'JM Docinhos').length;
-    const taxa = (saldo, percentual) => arredondarBRL((Number(saldo) || 0) * (Math.pow(1 + calcularTaxaDiariaCDI(selicAtual, percentual), diasUteis) - 1));
-    const rendimentoFaixa = (saldo, limite, percentualLimite, percentualExcedente) => taxa(Math.min(Number(saldo) || 0, limite), percentualLimite) + taxa(Math.max(0, (Number(saldo) || 0) - limite), percentualExcedente);
-    setDados((prev) => {
-      const contas = prev.contas || INITIAL_DATA.contas;
-      const percentPicPay = contas.picpayMarcio121?.regra121CumpridaMes ? 121 : 102;
-      const percentJM = comprasPicPayMes >= 10 ? 110 : 102;
-      const ganhos = {
-        picpayMarcio121: taxa(contas.picpayMarcio121?.saldo, percentPicPay),
-        picpayJMDocinhos: taxa(contas.picpayJMDocinhos?.saldo, percentJM),
-        picpayJoelia110: taxa(contas.picpayJoelia110?.saldo, 110),
-        nubankMarcio: taxa(contas.nubankMarcio?.saldo, 100),
-        nubankJoelia: taxa(contas.nubankJoelia?.saldo, 100),
-        mercadoPago: rendimentoFaixa(contas.mercadoPago?.saldo, 20000, 105, 100),
-        picpayDiaADiaDoceria: taxa(prev.picpayDiaADiaDoceria, 100),
-        mercadoPagoDoceria: rendimentoFaixa(prev.mercadoPagoDoceria, 20000, 105, 100),
-      };
-      const extras = Array.isArray(prev.cofrinhosExtras) ? prev.cofrinhosExtras : [];
-      const ganhosExtras = Object.fromEntries(extras.map((item) => [item.id, taxa(item.saldo, item.percentualCDI)]));
-      const contasAtualizadas = Object.fromEntries(Object.entries(contas).map(([id, conta]) => [
-        id,
-        conta && typeof conta === 'object' && 'saldo' in conta ? { ...conta, saldo: arredondarBRL((Number(conta.saldo) || 0) + (ganhos[id] || 0)) } : conta,
-      ]));
-      const ganhoPessoalTotal = arredondarBRL(ganhos.picpayMarcio121 + ganhos.picpayJoelia110 + ganhos.nubankMarcio + ganhos.nubankJoelia + ganhos.mercadoPago + extras.filter((item) => item.categoria === 'pessoal' && item.ativo !== false).reduce((total, item) => total + (ganhosExtras[item.id] || 0), 0));
-      const id = `cdi-${hoje}`;
-      const jaLancado = (prev.extratoRendas || []).some((item) => item.id === id);
-      return {
-        ...prev,
-        reservaPicPay: contasAtualizadas.picpayMarcio121.saldo,
-        doceriaSaldo: contasAtualizadas.picpayJMDocinhos.saldo,
-        mercadoPagoSaldo: contasAtualizadas.mercadoPago.saldo,
-        nubankSaldo: arredondarBRL(contasAtualizadas.nubankMarcio.saldo + contasAtualizadas.nubankJoelia.saldo),
-        picpayDiaADiaDoceria: arredondarBRL((Number(prev.picpayDiaADiaDoceria) || 0) + ganhos.picpayDiaADiaDoceria),
-        mercadoPagoDoceria: arredondarBRL((Number(prev.mercadoPagoDoceria) || 0) + ganhos.mercadoPagoDoceria),
-        contas: contasAtualizadas,
-        cofrinhosExtras: extras.map((item) => ({ ...item, saldo: arredondarBRL((Number(item.saldo) || 0) + (ganhosExtras[item.id] || 0)) })),
-        ultimaAtualizacaoCDI: hoje,
-        extratoRendas: ganhoPessoalTotal > 0.01 && !jaLancado
-          ? [{ id, data: hoje, tipo: 'rendimento', origem: 'Cofrinhos CDI (Automático)', categoria: 'Cofrinhos pessoais', valor: ganhoPessoalTotal, observacao: `${diasUteis} dia(s) útil(eis) • Selic ${selicAtual}%` }, ...(prev.extratoRendas || [])]
-          : prev.extratoRendas || [],
-      };
-    });
+    setDados((prev) => aplicarRendimentoCDI(prev, dataAtualISO()));
   }, [hidratado]);
 
   // Busca cotações ao vivo na Brapi.dev
-  const atualizarCotacoesB3 = async (tokenUsar = brapiToken, forcar = false) => {
+  // automatica = true: chamada ao abrir o app (no máximo 1x/dia e desligada a partir de 900 req/mês).
+  const atualizarCotacoesB3 = async (tokenUsar = brapiToken, forcar = false, automatica = false) => {
     if (!tokenUsar) {
       setErroB3('Cole seu token gratuito da Brapi.dev para puxar preços ao vivo da B3.');
       return;
@@ -921,6 +1157,16 @@ export default function App() {
     } catch {
       // Cache indisponível: usa os preços já salvos.
     }
+    const mesUso = hoje.slice(0, 7);
+    if (automatica) {
+      if (!podeBuscarAutomaticamente(hoje)) {
+        if (automaticaBloqueadaPorCota(lerUsoBrapi(mesUso))) {
+          setErroB3(`Uso da Brapi este mês: ${formatarUsoBrapi(lerUsoBrapi(mesUso))}. A busca automática foi desligada para não estourar a cota — use o botão de atualizar.`);
+        }
+        return;
+      }
+      marcarBuscaAutomatica(hoje);
+    }
     brapiRequestInFlightRef.current = true;
     setCarregandoB3(true);
     setErroB3('');
@@ -930,6 +1176,7 @@ export default function App() {
         if (Object.keys(precos).length > 0) await new Promise((resolve) => window.setTimeout(resolve, 350));
         const atualizado = await (async () => {
           try {
+            registrarUsoBrapi(mesUso);
             const resp = await fetch(
               `https://brapi.dev/api/quote/${ativo.ticker}?token=${encodeURIComponent(tokenUsar)}`
             );
@@ -975,7 +1222,7 @@ export default function App() {
     brapiAutoFetchRef.current = true;
     let ativo = true;
     const timer = window.setTimeout(() => {
-      if (ativo) atualizarCotacoesB3Ref.current(brapiTokenAtualRef.current);
+      if (ativo) atualizarCotacoesB3Ref.current(brapiTokenAtualRef.current, false, true);
     }, 0);
     return () => {
       ativo = false;
@@ -1145,11 +1392,29 @@ export default function App() {
   );
   const exteriorSaldoTotal = arredondarBRL((Number(dados.exteriorSaldo) || 0) + exteriorValorMercado);
   const gastoCasaTotal = arredondarBRL((dados.cartoes || []).filter((cartao) => cartao.ativo !== false).reduce((total, cartao) => {
-    const comprasMes = (dados.comprasCartao || []).filter((compra) => compra.cartaoId === cartao.id && (compra.tipo === 'parcelada' ? Number(compra.parcelaAtual) <= Number(compra.totalParcelas) : compra.dataISO?.startsWith(`${mesAtualCartoes()}-`)) && compra.centroCusto !== 'JM Docinhos').reduce((soma, compra) => arredondarBRL(soma + (Number(compra.valorParcela) || 0)), 0);
-    const legado = Math.max(0, (Number(cartao.gasto) || 0) - (Number(cartao.gastoComprasNovasMes) || 0));
+    // Ciclo real: itens da fatura aberta do cartão (sem a parte da JM).
+    const comprasMes = fromCentavos(itensDaFatura(dados.comprasCartao, cartao.id, competenciaAbertaDoCartao(cartao, hoje))
+      .filter((item) => item.centroCusto !== 'JM Docinhos')
+      .reduce((soma, item) => soma + item.valorCentavos, 0));
+    const legado = cartao.legadoMigrado ? 0 : Math.max(0, (Number(cartao.gasto) || 0) - (Number(cartao.gastoComprasNovasMes) || 0));
     const textoCartao = `${cartao.nome || ''} ${cartao.funcao || ''} ${cartao.tag || ''}`;
     return arredondarBRL(total + comprasMes + (/JM Docinhos|Doceria/i.test(textoCartao) ? 0 : legado));
   }, 0));
+  const alertasFatura = alertasDeVencimento({ cartoes: dados.cartoes, compras: dados.comprasCartao, faturas: dados.faturas, hojeISO: hoje });
+  const cartaoPagamento = pagamentoAberto ? (dados.cartoes || []).find((item) => item.id === pagamentoAberto.cartaoId) : null;
+  const pagamentoEmEdicao = cartaoPagamento ? {
+    cartao: cartaoPagamento,
+    competencia: pagamentoAberto.competencia,
+    resumo: resumoDaFatura({
+      cartao: cartaoPagamento,
+      competencia: pagamentoAberto.competencia,
+      compras: dados.comprasCartao,
+      faturaDoc: dados.faturas?.[chaveFatura(cartaoPagamento.id, pagamentoAberto.competencia)],
+      hojeISO: hoje,
+    }),
+  } : null;
+  const contasOrigemPagamento = pagamentoEmEdicao ? listarContasOrigem(dados) : [];
+  const fecharPagamento = () => setPagamentoAberto(null);
   const saldoNubankMarcio = Number(dados.contas?.nubankMarcio?.saldo) || 0;
   const saldoNubankJoelia = Number(dados.contas?.nubankJoelia?.saldo) || 0;
   const criptoSaldo = arredondarBRL(criptoValorMercado || Number(dados.criptoSaldo) || 0);
@@ -1189,35 +1454,34 @@ export default function App() {
   ]));
   const abaAtual = MENU_ITENS.find((m) => m.id === aba);
 
-  // Cards, gráfico e meta reversa compartilham um único resultado.
-  const simulacao = useMemo(() => {
+  // Cards, gráfico e meta reversa compartilham um único resultado (cálculo leve: no máx. ~600 meses).
+  const simulacao = (() => {
     const resultado = calcularSimulacao({
       patrimonioInicial: patrimonioPessoal,
       aporteMensal: aporteSimulador,
       prazoAnos: prazoSimulador,
-      taxaReal,
+      taxaReal: TAXA_REAL_SIMULADOR,
     });
     const meta = calcularMetaReversa({
       patrimonioInicial: resultado.patrimonioInicial,
       aporteMensal: resultado.aporteMensal,
       prazoAnos: resultado.prazoAnos,
-      taxaReal,
+      taxaReal: TAXA_REAL_SIMULADOR,
       tipoMeta,
       valorMeta,
     });
     return { ...resultado, meta };
-  }, [patrimonioPessoal, aporteSimulador, prazoSimulador, taxaReal, tipoMeta, valorMeta]);
+  })();
 
-  const classesAtivasAssinatura = classesAtivas.join('|');
-  const metasNivelAssinatura = JSON.stringify(metasNivel);
-  const alocacaoData = useMemo(() => classesAtivas.map((classe) => ({
+  const alocacaoData = classesAtivas.map((classe) => ({
     name: NOMES_CLASSES_INVESTIMENTO[classe],
     value: metasNivel[classe],
     valorMes: Math.round(dados.aporteMensalBase * metasNivel[classe] / 100),
     color: CORES_CLASSES_INVESTIMENTO[classe],
-  })).filter((item) => item.value > 0), [classesAtivasAssinatura, metasNivelAssinatura, dados.aporteMensalBase]);
+  })).filter((item) => item.value > 0);
 
-  const rebalanceamento = useMemo(() => {
+  // Recalculado a cada render (metasNivel e classesAtivas já mudavam a cada render).
+  const rebalanceamento = (() => {
     const metas = metasNivel;
     const classes = classesInvestimento.map((id) => ({
       id,
@@ -1274,18 +1538,7 @@ export default function App() {
       },
 
     };
-  }, [
-    aporteDoDia,
-    dados.aporteMensalBase,
-    dados.tesouroSaldo,
-    metasNivel,
-    classesAtivas,
-    fiisValorMercado,
-    acoesValorMercado,
-    exteriorSaldo,
-    criptoSaldo,
-    ativosAnalisados,
-  ]);
+  })();
 
   // Ações
   const salvarTokenBrapi = (e) => {
@@ -1555,6 +1808,9 @@ export default function App() {
       meta: limiteTotal,
       diaFechamento,
       diaVencimento,
+      corPersonalizada: /^#[0-9a-f]{6}$/i.test(String(formulario.corPersonalizada || ''))
+        ? String(formulario.corPersonalizada).toUpperCase()
+        : '',
       ativo: true,
     };
     setDados((prev) => {
@@ -1576,11 +1832,14 @@ export default function App() {
     return true;
   };
 
-  const removerCartao = (cartaoId) => {
+  const removerCartao = async (cartaoId) => {
     const cartao = dados.cartoes.find((item) => item.id === cartaoId);
-    if (!cartao || !window.confirm(
-      `Excluir ${cartao.nome} e os lançamentos vinculados a este cartão?`
-    )) return;
+    if (!cartao || !(await confirmar({
+      titulo: 'Excluir cartão',
+      mensagem: `Excluir ${cartao.nome} e os lançamentos vinculados a este cartão?`,
+      confirmarTexto: 'Excluir',
+      perigo: true,
+    }))) return;
     setDados((prev) => ({
       ...prev,
       cartoes: prev.cartoes.map((item) => item.id === cartaoId
@@ -1627,6 +1886,7 @@ export default function App() {
       dataISO,
       reembolsadoMes: '',
     };
+    registro.competenciaInicial = competenciaInicialParaCompra(registro, cartao, dataISO);
     setDados((prev) => ({
       ...prev,
       cartoes: prev.cartoes.map((item) => item.id === cartaoId
@@ -1681,9 +1941,16 @@ export default function App() {
     if (!compraEditada?.id) return false;
     setDados((prev) => ({
       ...prev,
-      comprasCartao: (prev.comprasCartao || []).map((compra) => compra.id === compraEditada.id
-        ? { ...compra, ...compraEditada, valorParcela: arredondarBRL(compraEditada.valorParcela ?? compra.valorParcela) }
-        : compra),
+      comprasCartao: (prev.comprasCartao || []).map((compra) => {
+        if (compra.id !== compraEditada.id) return compra;
+        const editada = { ...compra, ...compraEditada, valorParcela: arredondarBRL(compraEditada.valorParcela ?? compra.valorParcela) };
+        // Mudou o tipo ou a parcela atual: recalcula a competência inicial a partir de hoje.
+        const cartao = (prev.cartoes || []).find((item) => item.id === editada.cartaoId);
+        const mudouParcela = editada.tipo !== compra.tipo ||
+          (editada.tipo === 'parcelada' && Number(editada.parcelaAtual) !== parcelaCorrenteDaCompra(compra, cartao, dataAtualISO()));
+        if (!mudouParcela) return editada;
+        return { ...editada, competenciaInicial: competenciaInicialParaCompra(editada, cartao, dataAtualISO()) };
+      }),
     }));
     return true;
   };
@@ -1705,16 +1972,12 @@ export default function App() {
     }));
   };
 
-  const fazerAcertoJMCartao = (cartaoId, contaOperacional = 'combinado') => {
-    const mesAtual = mesAtualCartoes();
-    const elegiveis = dados.comprasCartao.filter((compra) => (
-      compra.cartaoId === cartaoId &&
-      compra.centroCusto === 'JM Docinhos' &&
-      compra.reembolsadoMes !== mesAtual &&
-      (compra.tipo === 'parcelada'
-        ? compra.parcelaAtual <= compra.totalParcelas
-        : compra.dataISO?.startsWith(`${mesAtual}-`))
-    ));
+  // Acerto JM: itens da JM da fatura informada (padrão: a fatura em foco do cartão) ainda não acertados.
+  const fazerAcertoJMCartao = (cartaoId, contaOperacional = 'combinado', competenciaInformada = null) => {
+    const cartaoAcerto = dados.cartoes.find((item) => item.id === cartaoId);
+    if (!cartaoAcerto) return false;
+    const mesAtual = competenciaInformada || competenciaEmFoco({ cartao: cartaoAcerto, compras: dados.comprasCartao, faturas: dados.faturas, hojeISO: hoje });
+    const elegiveis = itensJMPendentes(dados.comprasCartao, cartaoId, mesAtual).map((item) => item.compra);
     const valorReembolso = arredondarBRL(elegiveis.reduce((total, compra) => total + Number(compra.valorParcela || 0), 0));
     if (!['picpayDiaADiaDoceria', 'mercadoPagoDoceria', 'combinado', 'combinar'].includes(contaOperacional)) return false;
     const saldoPicPay = Number(dados.picpayDiaADiaDoceria) || 0;
@@ -1735,10 +1998,14 @@ export default function App() {
     return true;
   };
 
-  const virarMesCartoes = () => {
-    if (!window.confirm(
-      'Virar o mês limpará compras à vista do mês e avançará uma parcela de cada compra parcelada. Continuar?'
-    )) return;
+  // Legado: só aparece com FLAGS.virarMesLegado = true (src/config/flags.js).
+  const virarMesCartoes = async () => {
+    if (!(await confirmar({
+      titulo: 'Virar o mês',
+      mensagem: 'Virar o mês limpará compras à vista do mês e avançará uma parcela de cada compra parcelada. Continuar?',
+      confirmarTexto: 'Virar o mês',
+      perigo: true,
+    }))) return;
     const mesAtual = mesAtualCartoes();
     setDados((prev) => {
       const comprasCartao = prev.comprasCartao.flatMap((compra) => {
@@ -1780,50 +2047,75 @@ export default function App() {
   const atualizarSaldoConta = (campo, valor) => {
     const saldo = Number(valor);
     if (!Number.isFinite(saldo) || saldo < 0) return;
+    setDados((prev) => aplicarSaldoConta(prev, campo, saldo));
+  };
+
+  // Pagamento de fatura: grava em dados.faturas e (opcional) debita a conta de origem, numa única atualização.
+  const confirmarPagamentoFatura = ({ cartaoId, competencia, valorCentavos, dataISO, contaOrigem, parteEmpresaCentavos, debitar }) => {
+    const cartao = dados.cartoes.find((item) => item.id === cartaoId);
+    if (!cartao || !Number.isInteger(valorCentavos) || valorCentavos <= 0) return 'Pagamento inválido.';
+    const saldoOrigem = lerSaldoOrigem(dados, contaOrigem);
+    if (saldoOrigem === null) return 'Conta de origem não encontrada.';
+    if (debitar && toCentavos(saldoOrigem) < valorCentavos) return 'Saldo insuficiente na conta de origem.';
     setDados((prev) => {
-      const contas = prev.contas || INITIAL_DATA.contas;
-      if (campo === 'picpayMarcio121') {
-        return {
-          ...prev,
-          reservaPicPay: saldo,
-          contas: {
-            ...contas,
-            picpayMarcio121: { ...contas.picpayMarcio121, saldo },
-          },
-        };
+      const pagamentos = prev.faturas?.[chaveFatura(cartaoId, competencia)]?.pagamentos || [];
+      const id = idPagamento(cartaoId, competencia, pagamentos);
+      if (pagamentos.some((item) => item.id === id)) return prev;
+      let atualizado = prev;
+      if (debitar) {
+        const saldoAtual = lerSaldoOrigem(prev, contaOrigem);
+        if (saldoAtual === null || toCentavos(saldoAtual) < valorCentavos) return prev;
+        atualizado = aplicarSaldoOrigem(prev, contaOrigem, fromCentavos(toCentavos(saldoAtual) - valorCentavos));
       }
-      if (campo === 'nubankMarcio' || campo === 'nubankJoelia') {
-        const nubank = { ...contas[campo], saldo };
-        const nubankMarcio = campo === 'nubankMarcio' ? nubank : contas.nubankMarcio;
-        const nubankJoelia = campo === 'nubankJoelia' ? nubank : contas.nubankJoelia;
-        return {
-          ...prev,
-          nubankSaldo: Number(nubankMarcio.saldo) + Number(nubankJoelia.saldo),
-          contas: { ...contas, nubankMarcio, nubankJoelia },
-        };
-      }
-      if (campo === 'mercadoPago') {
-        return {
-          ...prev,
-          mercadoPagoSaldo: saldo,
-          contas: { ...contas, mercadoPago: { ...contas.mercadoPago, saldo } },
-        };
-      }
-      if (campo === 'picpayJoelia110') {
-        return {
-          ...prev,
-          contas: { ...contas, picpayJoelia110: { ...contas.picpayJoelia110, saldo } },
-        };
-      }
-      if (campo === 'picpayJMDocinhos') {
-        return {
-          ...prev,
-          doceriaSaldo: saldo,
-          contas: { ...contas, picpayJMDocinhos: { ...contas.picpayJMDocinhos, saldo } },
-        };
-      }
-      return prev;
+      const pagamento = {
+        id,
+        valorCentavos,
+        dataISO,
+        contaOrigem,
+        parteEmpresaCentavos: Math.max(0, Math.round(Number(parteEmpresaCentavos) || 0)),
+        confirmadoPor: usuario?.email || '',
+        criadoEm: new Date().toISOString(),
+        debitado: debitar === true,
+      };
+      return { ...atualizado, faturas: adicionarPagamento(atualizado.faturas, cartaoId, competencia, pagamento) };
     });
+    return true;
+  };
+
+  const desfazerPagamentoFatura = async (cartaoId, competencia) => {
+    const pagamentos = dados.faturas?.[chaveFatura(cartaoId, competencia)]?.pagamentos || [];
+    const ultimo = pagamentos[pagamentos.length - 1];
+    if (!ultimo) return;
+    const conta = listarContasOrigem(dados).find((item) => item.id === ultimo.contaOrigem);
+    const valor = ocultarSaldos ? 'R$ •••••' : formatarCentavos(ultimo.valorCentavos);
+    const ok = await confirmar({
+      titulo: 'Desfazer pagamento',
+      mensagem: ultimo.debitado
+        ? `Desfazer o último pagamento desta fatura (${valor})? O valor volta para ${conta?.nome || 'a conta de origem'}.`
+        : `Desfazer o último pagamento desta fatura (${valor})?`,
+      confirmarTexto: 'Desfazer',
+      perigo: true,
+    });
+    if (!ok) return;
+    setDados((prev) => {
+      const { faturas, removido } = removerUltimoPagamento(prev.faturas, cartaoId, competencia);
+      if (!removido || removido.id !== ultimo.id) return prev;
+      let atualizado = { ...prev, faturas };
+      if (removido.debitado) {
+        const saldoAtual = lerSaldoOrigem(atualizado, removido.contaOrigem);
+        if (saldoAtual !== null) {
+          atualizado = aplicarSaldoOrigem(atualizado, removido.contaOrigem, fromCentavos(toCentavos(saldoAtual) + removido.valorCentavos));
+        }
+      }
+      return atualizado;
+    });
+  };
+
+  const abrirPagamentoFatura = (cartaoId, competencia) => setPagamentoAberto({ cartaoId, competencia });
+  const irParaAcertoJM = (cartaoId, competencia) => {
+    setPagamentoAberto(null);
+    setAba('cartoes');
+    setPedidoFocoCartao({ cartaoId, competencia });
   };
 
   const conciliarSaldoConta = (contaId, saldoReal) => {
@@ -2196,6 +2488,13 @@ export default function App() {
           </div>
         </header>
 
+        {avisoConflito && (
+          <div role="alert" className="mx-auto mt-4 flex w-[calc(100%-2.5rem)] max-w-7xl flex-wrap items-center justify-between gap-3 rounded-2xl border border-amber-400/50 bg-amber-400/15 p-4 text-sm font-semibold text-amber-100 lg:w-[calc(100%-4rem)]">
+            <span>{avisoConflito}</span>
+            <button type="button" onClick={() => setAvisoConflito('')} className="min-h-11 cursor-pointer rounded-xl bg-amber-400 px-4 text-xs font-bold text-slate-950 hover:bg-amber-300">Entendi</button>
+          </div>
+        )}
+
         {/* Conteúdo das Abas */}
         <TabErrorBoundary><Suspense fallback={<div className="py-16 text-center text-xs text-slate-400">Carregando módulo…</div>}><main className="flex-1 p-5 lg:p-8 pb-32 lg:pb-10 max-w-7xl w-full mx-auto space-y-6">
           {aba === 'inicio' && (
@@ -2219,6 +2518,9 @@ export default function App() {
               onRemoverCofrinhoExtra={onRemoverCofrinhoExtra}
               onAtualizarSaldoCofrinhoExtra={onAtualizarSaldoCofrinhoExtra}
               onConciliarCofrinhoExtra={onConciliarCofrinhoExtra}
+              hojeISO={hoje}
+              alertasFatura={alertasFatura}
+              onAbrirPagamento={abrirPagamentoFatura}
               ocultarSaldos={ocultarSaldos}
             />
           )}
@@ -2237,6 +2539,11 @@ export default function App() {
               onVirarMes={virarMesCartoes}
               onContarCompraPicPay={contarCompraPicPay}
               onFazerAcertoJM={fazerAcertoJMCartao}
+              hojeISO={hoje}
+              alertas={alertasFatura}
+              pedidoFoco={pedidoFocoCartao}
+              onAbrirPagamento={abrirPagamentoFatura}
+              onDesfazerPagamento={desfazerPagamentoFatura}
               ocultarSaldos={ocultarSaldos}
             />
           )}
@@ -2252,6 +2559,7 @@ export default function App() {
               onRegistrarVenda={registrarVendaPrecificada}
               cartoes={dados.cartoes}
               comprasCartao={dados.comprasCartao}
+              hojeISO={hoje}
               onAtualizarCaixaGiro={(campo, valor) => {
                 if (!['picpayDiaADiaDoceria', 'mercadoPagoDoceria'].includes(campo)) return false;
                 if (!Number.isFinite(Number(valor)) || Number(valor) < 0) return false;
@@ -2285,6 +2593,7 @@ export default function App() {
                 acoesValorMercado,
                 alocacaoData,
                 simulacao,
+                hojeISO: hoje,
                 aporteSimulador,
                 prazoSimulador,
                 tipoMeta,
@@ -2479,8 +2788,15 @@ export default function App() {
             <ol className="text-xs text-slate-300 space-y-1.5 list-decimal list-inside">
               <li>Acesse <a href="https://brapi.dev/dashboard" target="_blank" rel="noopener noreferrer" className="text-emerald-400 underline font-semibold">brapi.dev/dashboard</a> e crie sua conta gratuita.</li>
               <li>Copie o seu <strong>Token da API</strong>.</li>
-              <li>Cole aqui — o app busca o preço real do dia toda vez que abrir.</li>
+              <li>Cole aqui — o app busca o preço real do dia uma vez por dia ao abrir (e quando você tocar em atualizar).</li>
             </ol>
+            <div className="rounded-xl border border-slate-700 bg-slate-950/60 p-3 text-xs text-slate-300">
+              <p>Uso este mês (neste aparelho): <strong className="text-white">{formatarUsoBrapi(lerUsoBrapi(hoje.slice(0, 7)))}</strong></p>
+              <p className="mt-1 text-[11px] text-slate-500">Plano grátis: 1.000 requisições/mês, 1 ativo por requisição.</p>
+              {automaticaBloqueadaPorCota(lerUsoBrapi(hoje.slice(0, 7))) && (
+                <p role="alert" className="mt-2 text-amber-300">Passou de 900 neste mês: a busca automática está desligada. A atualização manual continua funcionando.</p>
+              )}
+            </div>
             <input
               type="text" placeholder="Cole seu token da Brapi aqui..."
               value={tokenInput} onChange={(e) => setTokenInput(e.target.value)}
@@ -2529,6 +2845,21 @@ export default function App() {
         className="hidden"
         onChange={restaurarBackupJSON}
       />
+      {pagamentoEmEdicao && (
+        <ConfirmarPagamentoModal
+          key={`${pagamentoEmEdicao.cartao.id}|${pagamentoEmEdicao.competencia}`}
+          cartao={pagamentoEmEdicao.cartao}
+          competencia={pagamentoEmEdicao.competencia}
+          resumo={pagamentoEmEdicao.resumo}
+          contasOrigem={contasOrigemPagamento}
+          contaPadrao={pagamentoEmEdicao.cartao.titular === 'Joélia' ? 'nubankJoelia' : 'nubankMarcio'}
+          hojeISO={hoje}
+          ocultarSaldos={ocultarSaldos}
+          onConfirmar={confirmarPagamentoFatura}
+          onFechar={fecharPagamento}
+          onIrParaAcertoJM={irParaAcertoJM}
+        />
+      )}
       {modalBackup && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4">
           <div className="w-full max-w-sm space-y-4 rounded-2xl border border-slate-700 bg-slate-900 p-6">

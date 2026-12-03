@@ -1,32 +1,36 @@
 import { useEffect, useState } from 'react';
 import {
-  ArrowRightLeft, Check, CreditCard, Pencil, Plus, RotateCcw, Shield,
-  Trash2, Wifi, X,
+  ArrowRightLeft, Check, ChevronLeft, ChevronRight, CreditCard, Pencil, Plus, RotateCcw, Shield,
+  Trash2, Undo2, Wallet, Wifi, X,
 } from 'lucide-react';
 import { formatBRL } from '../utils/simulacao';
-import { ESTILOS_BANCO } from '../utils/bancos';
+import { ESTILOS_BANCO, obterTokens } from '../utils/bancos';
+import {
+  chaveFatura,
+  competenciaAbertaDoCartao,
+  competenciaEmFoco,
+  datasDaFatura,
+  fromCentavos,
+  itensDaFatura,
+  itensJMPendentes,
+  limiteBloqueadoCentavos,
+  parcelaCorrenteDaCompra,
+  podeConfirmarPagamento,
+  resumoDaFatura,
+  rotuloFatura,
+} from '../utils/fatura';
+import { formatarDiaMes, mesDe, somarMeses } from '../utils/datas';
+import { FLAGS } from '../config/flags';
+import useConfirm from '../hooks/useConfirm';
+import AlertasVencimento from './AlertasVencimento';
+import StatusFaturaChip from './StatusFaturaChip';
 
-const mesLocalAtual = () => {
-  const hoje = new Date();
-  return `${hoje.getFullYear()}-${String(hoje.getMonth() + 1).padStart(2, '0')}`;
-};
-const MES_ATUAL_INICIAL = mesLocalAtual();
-const gerarMesesProjecao = (mesBase) => {
-  const [anoBase, mesBaseNumero] = mesBase.split('-').map(Number);
-  return [0, 1, 2].map((offset) => {
-    const mesTotal = mesBaseNumero - 1 + offset;
-    const ano = anoBase + Math.floor(mesTotal / 12);
-    const mes = (mesTotal % 12) + 1;
-    return {
-      chave: `${ano}-${String(mes).padStart(2, '0')}`,
-      rotulo: [
-        'jan.', 'fev.', 'mar.', 'abr.', 'mai.', 'jun.',
-        'jul.', 'ago.', 'set.', 'out.', 'nov.', 'dez.',
-      ][mes - 1],
-    };
-  });
-};
+const ROTULOS_MES = ['jan.', 'fev.', 'mar.', 'abr.', 'mai.', 'jun.', 'jul.', 'ago.', 'set.', 'out.', 'nov.', 'dez.'];
+const rotuloMesCurto = (mesISO) => ROTULOS_MES[Number(String(mesISO).slice(5, 7)) - 1] || mesISO;
+/** Mês (AAAA-MM) do vencimento da fatura de uma competência — é como o banco chama a fatura. */
+const mesDoVencimento = (cartao, competencia) => mesDe(datasDaFatura(cartao, competencia).vencimentoOriginalISO);
 
+const REGEX_HEX = /^#[0-9a-f]{6}$/i;
 
 const CARTAO_VAZIO = {
   modelo: 'PicPay',
@@ -36,6 +40,7 @@ const CARTAO_VAZIO = {
   limiteTotal: '',
   diaFechamento: '1',
   diaVencimento: '10',
+  corPersonalizada: '',
 };
 
 const COMPRA_VAZIA = {
@@ -52,26 +57,17 @@ const formatarTitular = (nome) => (
   nome === 'Joélia' ? 'JOÉLIA SOARES' : 'MÁRCIO GIL'
 );
 
-const valorCompraMensal = (compra, mesAtual) => {
-  if (compra.tipo === 'parcelada') {
-    return Number(compra.parcelaAtual) <= Number(compra.totalParcelas)
-      ? Number(compra.valorParcela) || 0
-      : 0;
-  }
-  return compra.dataISO?.startsWith(`${mesAtual}-`) ? Number(compra.valorParcela) || 0 : 0;
-};
-
-const parcelasRestantes = (compra) => Math.max(
-  0,
-  Number(compra.totalParcelas) - Number(compra.parcelaAtual) + 1
-);
 const nomeCartao = (c) => c?.apelido || c?.nome || `${c?.modelo || 'Cartão'} • ${c?.titular || ''}`;
+const somarCentavos = (itens) => itens.reduce((total, item) => total + item.valorCentavos, 0);
 
 export default function CartoesTab({
   dados,
   categorias,
   centrosCusto,
   modelos,
+  hojeISO,
+  alertas = [],
+  pedidoFoco = null,
   onSalvarCartao,
   onRemoverCartao,
   onRegistrarCompra,
@@ -80,11 +76,13 @@ export default function CartoesTab({
   onVirarMes,
   onContarCompraPicPay,
   onFazerAcertoJM,
+  onAbrirPagamento,
+  onDesfazerPagamento,
   ocultarSaldos = false,
 }) {
+  const confirmar = useConfirm();
   const [filtroTitular, setFiltroTitular] = useState('todos');
   const [filtroCentroCusto, setFiltroCentroCusto] = useState('todos');
-  const [mesAtual, setMesAtual] = useState(MES_ATUAL_INICIAL);
   const [modalCartaoAberto, setModalCartaoAberto] = useState(false);
   const [cartaoEmEdicao, setCartaoEmEdicao] = useState(null);
   const [formCartao, setFormCartao] = useState(CARTAO_VAZIO);
@@ -94,80 +92,87 @@ export default function CartoesTab({
   const [mensagemAcerto, setMensagemAcerto] = useState('');
   const [origemAcerto, setOrigemAcerto] = useState('combinado');
   const [cartaoSelecionadoId, setCartaoSelecionadoId] = useState(null);
+  const [competenciasEscolhidas, setCompetenciasEscolhidas] = useState({});
+  const [pedidoFocoVisto, setPedidoFocoVisto] = useState(null);
   const valorMonetario = (valor) => (ocultarSaldos ? 'R$ •••••' : formatBRL(valor));
+
+  // Pedido vindo de fora (ex.: "Abrir o Acerto JM" no modal de pagamento): abre o cartão e a fatura.
+  if (pedidoFoco && pedidoFoco !== pedidoFocoVisto) {
+    setPedidoFocoVisto(pedidoFoco);
+    setCartaoSelecionadoId(pedidoFoco.cartaoId);
+    if (pedidoFoco.competencia) {
+      setCompetenciasEscolhidas((atual) => ({ ...atual, [pedidoFoco.cartaoId]: pedidoFoco.competencia }));
+    }
+  }
   useEffect(() => {
-    const timer = window.setInterval(() => {
-      const novoMes = mesLocalAtual();
-      setMesAtual((anterior) => anterior === novoMes ? anterior : novoMes);
-    }, 60000);
-    return () => window.clearInterval(timer);
-  }, []);
+    if (!pedidoFoco) return;
+    document.getElementById(`acerto-jm-${pedidoFoco.cartaoId}`)?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+  }, [pedidoFoco]);
+
   const cartoesTodos = Array.isArray(dados.cartoes) ? dados.cartoes : [];
   const cartoesAtivos = cartoesTodos.filter((cartao) => cartao.ativo !== false);
   const compras = Array.isArray(dados.comprasCartao) ? dados.comprasCartao : [];
+  const faturas = dados.faturas && typeof dados.faturas === 'object' ? dados.faturas : {};
   const movimentosLegados = Array.isArray(dados.movimentosCartoes) ? dados.movimentosCartoes : [];
-  const mesesProjecao = gerarMesesProjecao(mesAtual);
+  const mesCalendario = mesDe(hojeISO);
   const cartoesFiltrados = cartoesAtivos.filter((cartao) => (
     (filtroTitular === 'todos' || cartao.titular === filtroTitular) &&
     (filtroCentroCusto === 'todos' || compras.some((compra) => compra.cartaoId === cartao.id && compra.centroCusto === filtroCentroCusto))
   ));
 
+  const competenciaFocoDo = (cartao) => competenciaEmFoco({ cartao, compras, faturas, hojeISO });
+  const competenciaDo = (cartao) => competenciasEscolhidas[cartao.id] || competenciaFocoDo(cartao);
+  const resumoFaturaDo = (cartao, competencia) => resumoDaFatura({
+    cartao, competencia, compras, faturaDoc: faturas[chaveFatura(cartao.id, competencia)], hojeISO,
+  });
+
   const resumoCartao = (cartao) => {
-    const registros = compras.filter((compra) => compra.cartaoId === cartao.id);
-    const faturaDetalhada = registros.reduce(
-      (total, compra) => total + valorCompraMensal(compra, mesAtual),
-      0
-    );
-    const legacy = Math.max(
+    const competencia = competenciaDo(cartao);
+    const resumoFatura = resumoFaturaDo(cartao, competencia);
+    const aberta = competenciaAbertaDoCartao(cartao, hojeISO);
+    // Saldo antigo só existe enquanto o cartão não foi migrado para o ciclo real.
+    const legacy = cartao.legadoMigrado ? 0 : Math.max(
       0,
       (Number(cartao.gasto) || 0) - (Number(cartao.gastoComprasNovasMes) || 0)
     );
-    const fatura = legacy + faturaDetalhada;
-    const limiteBloqueado = legacy + registros.reduce((total, compra) => {
-      if (compra.tipo === 'parcelada') {
-        return total + parcelasRestantes(compra) * (Number(compra.valorParcela) || 0);
-      }
-      return total + (
-        compra.dataISO?.startsWith(`${mesAtual}-`) ? Number(compra.valorParcela) || 0 : 0
-      );
-    }, 0);
+    const fatura = fromCentavos(resumoFatura.totalCentavos);
+    const limiteBloqueado = legacy + fromCentavos(limiteBloqueadoCentavos({ cartao, compras, faturas, hojeISO }));
     const limiteTotal = Number(cartao.limiteTotal ?? cartao.meta) || 0;
     const percentualUso = limiteTotal > 0
       ? (limiteBloqueado / limiteTotal) * 100
       : limiteBloqueado > 0 ? 100 : 0;
-    const reembolsoJM = registros.reduce((total, compra) => (
-      compra.centroCusto === 'JM Docinhos' &&
-        compra.reembolsadoMes !== mesAtual &&
-        valorCompraMensal(compra, mesAtual) > 0
-          ? total + valorCompraMensal(compra, mesAtual)
-        : total
-    ), 0);
+    const reembolsoJM = fromCentavos(somarCentavos(itensJMPendentes(compras, cartao.id, competencia)));
+    const registros = compras.filter((compra) => compra.cartaoId === cartao.id);
     const comprasPicPay = cartao.modelo === 'PicPay'
       ? registros.filter((compra) => (
-          compra.dataISO?.startsWith(`${mesAtual}-`) &&
+          compra.origem !== 'legado' &&
+          compra.dataISO?.startsWith(`${mesCalendario}-`) &&
         (Number.isFinite(Number(compra.id)) ? Number(compra.id) > (Number(cartao.picpayContagemZeradaAte) || 0) : true)
       )).length +
         movimentosLegados.filter((movimento) => (
           movimento.cartaoId === cartao.id &&
-            movimento.dataISO?.startsWith(`${mesAtual}-`) &&
+            movimento.dataISO?.startsWith(`${mesCalendario}-`) &&
           (Number.isFinite(Number(movimento.id)) ? Number(movimento.id) > (Number(cartao.picpayContagemZeradaAte) || 0) : true) &&
           !registros.some((compra) => compra.id === movimento.id)
         )).length +
-          (cartao.picpayContagemManualMes === mesAtual
+          (cartao.picpayContagemManualMes === mesCalendario
           ? Number(cartao.picpayContagemManual) || 0
           : 0)
       : 0;
-    const projeccao = mesesProjecao.map((mes, indice) => ({
-      ...mes,
-      valor: registros.reduce((total, compra) => (
-        compra.tipo === 'parcelada' && parcelasRestantes(compra) > indice
-          ? total + (Number(compra.valorParcela) || 0)
-          : total
-      ), 0),
-    }));
+    const projeccao = [0, 1, 2].map((offset) => {
+      const comp = somarMeses(aberta, offset);
+      return {
+        chave: comp,
+        rotulo: rotuloMesCurto(mesDoVencimento(cartao, comp)),
+        valor: fromCentavos(somarCentavos(itensDaFatura(compras, cartao.id, comp))),
+      };
+    });
 
     return {
-      registros,
+      competencia,
+      resumoFatura,
+      itens: resumoFatura.itens,
+      pagamentos: faturas[chaveFatura(cartao.id, competencia)]?.pagamentos || [],
       legacy,
       fatura,
       limiteBloqueado,
@@ -178,6 +183,10 @@ export default function CartoesTab({
       projeccao,
       cashbackPicPay: fatura * 0.013,
     };
+  };
+
+  const mudarCompetencia = (cartao, delta) => {
+    setCompetenciasEscolhidas((atual) => ({ ...atual, [cartao.id]: somarMeses(competenciaDo(cartao), delta) }));
   };
 
   const iniciarNovoCartao = () => {
@@ -199,6 +208,7 @@ export default function CartoesTab({
       limiteTotal: String(cartao.limiteTotal ?? cartao.meta ?? 0),
       diaFechamento: String(cartao.diaFechamento ?? 1),
       diaVencimento: String(cartao.diaVencimento ?? 10),
+      corPersonalizada: REGEX_HEX.test(cartao.corPersonalizada || '') ? cartao.corPersonalizada : '',
     });
     setErroFormulario('');
   };
@@ -222,7 +232,9 @@ export default function CartoesTab({
 
   const editarCompra = (compra, cartao) => {
     setCartaoParaCompra(cartao);
-    setFormCompra({ ...compra, valorParcela: String(compra.valorParcela ?? ''), parcelaAtual: String(compra.parcelaAtual ?? 1), totalParcelas: String(compra.totalParcelas ?? 1) });
+    // "Parcela atual" = parcela na fatura aberta de hoje (calculada pelo ciclo real).
+    const parcelaHoje = compra.tipo === 'parcelada' ? parcelaCorrenteDaCompra(compra, cartao, hojeISO) : 1;
+    setFormCompra({ ...compra, valorParcela: String(compra.valorParcela ?? ''), parcelaAtual: String(parcelaHoje), totalParcelas: String(compra.totalParcelas ?? 1) });
     setErroFormulario('');
   };
 
@@ -253,39 +265,58 @@ export default function CartoesTab({
     }
   };
 
-  const confirmarAcerto = (cartao, reembolso) => {
+  const confirmarAcerto = async (cartao, reembolso, competencia) => {
     const totalCaixa = (Number(dados.picpayDiaADiaDoceria) || 0) + (Number(dados.mercadoPagoDoceria) || 0);
     if (totalCaixa < reembolso) { setMensagemAcerto('Saldo insuficiente no Caixa de Giro Total.'); return; }
-    if (!window.confirm(`Deduzir ${valorMonetario(reembolso)} do Cofrinho Doceria e marcar este cartão como acertado?`)) return;
-    if (onFazerAcertoJM(cartao.id, origemAcerto)) {
+    const ok = await confirmar({
+      titulo: 'Acerto JM Docinhos',
+      mensagem: `Deduzir ${valorMonetario(reembolso)} do Cofrinho Doceria e marcar este cartão como acertado?`,
+      confirmarTexto: 'Fazer acerto',
+    });
+    if (!ok) return;
+    if (onFazerAcertoJM(cartao.id, origemAcerto, competencia)) {
       setMensagemAcerto(`Acerto de ${valorMonetario(reembolso)} registrado para ${nomeCartao(cartao)}.`);
     } else {
       setMensagemAcerto('Saldo insuficiente no Cofrinho Doceria para este acerto.');
     }
   };
 
+  // Gastos por categoria: itens da fatura aberta (ciclo atual) de cada cartão + lançamentos antigos do mês.
+  const itensAbertos = cartoesAtivos.flatMap((cartao) => itensDaFatura(compras, cartao.id, competenciaAbertaDoCartao(cartao, hojeISO)));
   const gastosPorCategoria = categorias.map((categoria) => {
-    const comprasMes = compras
-      .filter((compra) => (
-        compra.categoria === categoria &&
-        valorCompraMensal(compra, mesAtual) > 0
-      ))
-      .reduce((total, compra) => total + valorCompraMensal(compra, mesAtual), 0);
+    const comprasMes = fromCentavos(somarCentavos(itensAbertos.filter((item) => item.compra.categoria === categoria)));
     const idsNovos = new Set(compras.map((compra) => compra.id));
     const movimentos = movimentosLegados
       .filter((movimento) => (
         movimento.categoria === categoria &&
-        movimento.dataISO?.startsWith(`${mesAtual}-`) &&
+        movimento.dataISO?.startsWith(`${mesCalendario}-`) &&
         !idsNovos.has(movimento.id)
       ))
       .reduce((total, movimento) => total + (Number(movimento.valor) || 0), 0);
     return { categoria, total: comprasMes + movimentos };
   });
 
+  // Projeção geral: soma, por mês de vencimento, das 3 próximas faturas de cada cartão ativo.
+  const mesesBase = cartoesAtivos.map((cartao) => mesDoVencimento(cartao, competenciaAbertaDoCartao(cartao, hojeISO))).sort();
+  const primeiroMesProjecao = mesesBase[0] || mesCalendario;
+  const projecaoGeral = [0, 1, 2].map((offset) => {
+    const mesVenc = somarMeses(primeiroMesProjecao, offset);
+    const valor = cartoesAtivos.reduce((total, cartao) => {
+      const aberta = competenciaAbertaDoCartao(cartao, hojeISO);
+      return total + [0, 1, 2, 3]
+        .map((delta) => somarMeses(aberta, delta))
+        .filter((comp) => mesDoVencimento(cartao, comp) === mesVenc)
+        .reduce((soma, comp) => soma + somarCentavos(itensDaFatura(compras, cartao.id, comp)), 0);
+    }, 0);
+    return { chave: mesVenc, rotulo: rotuloMesCurto(mesVenc), valor: fromCentavos(valor) };
+  });
+
   const renderCartao = (cartao, indice) => {
     const resumo = resumoCartao(cartao);
+    const { resumoFatura, competencia } = resumo;
     const selecionado = cartaoSelecionadoId === cartao.id;
     const estilo = ESTILOS_BANCO[cartao.modelo] || ESTILOS_BANCO.Outros;
+    const tokens = obterTokens(cartao);
     const critico = resumo.percentualUso >= 90;
     const atencao = resumo.percentualUso >= 70 && !critico;
     const corBarra = critico ? 'bg-rose-500' : atencao ? 'bg-amber-400' : 'bg-emerald-500';
@@ -295,24 +326,35 @@ export default function CartoesTab({
     const limite = Number(cartao.limiteTotal ?? cartao.meta) || 0;
     const comprasPicPay = resumo.comprasPicPay;
     const progressoPicPay = Math.min(100, (resumo.fatura / 5000) * 100);
+    const { datas } = resumoFatura;
+    const linhaFatura = `${rotuloFatura(datas)} · fecha ${formatarDiaMes(datas.fechamentoISO)} · vence ${formatarDiaMes(datas.vencimentoISO)}`;
+    const ehFoco = competencia === competenciaFocoDo(cartao);
 
     return (
       <article key={cartao.id} style={{ zIndex: selecionado ? 30 : cartoesFiltrados.length - indice }} className={`relative rounded-2xl border border-slate-800 bg-slate-900/80 p-4 shadow-2xl transition-all duration-300 ${indice > 0 && !selecionado ? '-mt-14' : ''} ${selecionado ? 'ring-1 ring-emerald-400/40' : ''}`}>
-                    <button
+        <button
           type="button"
           onClick={() => setCartaoSelecionadoId(selecionado ? null : cartao.id)}
           aria-expanded={selecionado}
-          className={`relative block w-full overflow-hidden rounded-2xl bg-gradient-to-br ${estilo.gradiente} p-5 text-left shadow-xl transition-all duration-300 ${selecionado ? 'aspect-[1.586/1]' : 'h-28 sm:h-32'}`}
+          style={{
+            backgroundImage: `linear-gradient(135deg, ${tokens.gradDe}, ${tokens.gradAte})`,
+            color: tokens.texto,
+            border: `1px solid ${tokens.borda}`,
+          }}
+          className={`relative block w-full overflow-hidden rounded-2xl p-5 text-left shadow-xl transition-all duration-300 ${selecionado ? 'aspect-[1.586/1]' : 'h-28 sm:h-32'}`}
         >
           <div className="absolute -right-10 -top-12 h-40 w-40 rounded-full border border-white/10" />
           <div className="absolute -right-3 -top-5 h-32 w-32 rounded-full border border-white/10" />
-          <div className={`relative flex h-full flex-col justify-between ${estilo.texto}`}>
+          <div className="relative flex h-full flex-col justify-between">
             <div className="flex items-start justify-between gap-3">
-              <div>
+              <div className="min-w-0">
                 <p className="text-[10px] font-bold uppercase tracking-[0.18em] opacity-80">{estilo.banco}</p>
                 <p className="mt-1 truncate text-sm font-semibold">{cartao.apelido || cartao.funcao || 'Cartão'}</p>
               </div>
-              <CreditCard className="h-6 w-6 opacity-80" />
+              <div className="flex shrink-0 flex-col items-end gap-1">
+                <CreditCard className="h-6 w-6 opacity-80" />
+                <StatusFaturaChip status={resumoFatura.status} compacto />
+              </div>
             </div>
             <div className="flex items-center gap-3">
               <span className={`relative h-8 w-10 overflow-hidden rounded-md ${estilo.chip}`}>
@@ -329,7 +371,7 @@ export default function CartoesTab({
                 <p className="mt-1 truncate text-[11px] font-medium">{cartao.funcao}</p>
               </div>
               <div className="text-right">
-                <p className="shrink-0 text-[10px] font-bold uppercase tracking-wider">{cartao.modelo}</p>
+                <p className="shrink-0 text-[10px] font-bold uppercase tracking-wider">{rotuloFatura(datas)}</p>
                 <p className="mt-1 text-[11px] font-bold">{valorMonetario(resumo.fatura)}</p>
               </div>
             </div>
@@ -343,13 +385,15 @@ export default function CartoesTab({
             <p className="mt-0.5 text-[11px] text-slate-400">{cartao.titular} · {cartao.funcao}</p>
           </div>
           <div className="flex flex-wrap gap-1.5">
-            <button
-              type="button"
-              onClick={onVirarMes}
-              className="flex cursor-pointer items-center gap-1 rounded-lg border border-slate-700 px-2.5 py-2 text-[10px] font-semibold text-slate-300 transition hover:bg-slate-800"
-            >
-              <RotateCcw className="h-3.5 w-3.5" /> Virar Mês
-            </button>
+            {FLAGS.virarMesLegado && (
+              <button
+                type="button"
+                onClick={onVirarMes}
+                className="flex cursor-pointer items-center gap-1 rounded-lg border border-slate-700 px-2.5 py-2 text-[10px] font-semibold text-slate-300 transition hover:bg-slate-800"
+              >
+                <RotateCcw className="h-3.5 w-3.5" /> Virar Mês
+              </button>
+            )}
             <button
               type="button"
               onClick={() => iniciarCompra(cartao)}
@@ -385,10 +429,70 @@ export default function CartoesTab({
           </div>
         </div>
 
+        <section aria-label="Fatura" className="space-y-3 rounded-xl border border-slate-800 bg-slate-950/70 p-3">
+          <div className="flex items-center justify-between gap-2">
+            <button type="button" onClick={() => mudarCompetencia(cartao, -1)} aria-label="Fatura anterior" className="flex min-h-11 min-w-11 cursor-pointer items-center justify-center rounded-lg border border-slate-700 text-slate-300 hover:bg-slate-800">
+              <ChevronLeft className="h-4 w-4" />
+            </button>
+            <div className="min-w-0 text-center">
+              <p className="text-xs font-semibold text-white">{linhaFatura}</p>
+              <div className="mt-1 flex flex-wrap items-center justify-center gap-2">
+                <StatusFaturaChip status={resumoFatura.status} />
+                {!ehFoco && (
+                  <button type="button" onClick={() => setCompetenciasEscolhidas((atual) => ({ ...atual, [cartao.id]: undefined }))} className="cursor-pointer text-[10px] text-sky-300 underline underline-offset-2">
+                    voltar à fatura em foco
+                  </button>
+                )}
+              </div>
+            </div>
+            <button type="button" onClick={() => mudarCompetencia(cartao, 1)} aria-label="Próxima fatura" className="flex min-h-11 min-w-11 cursor-pointer items-center justify-center rounded-lg border border-slate-700 text-slate-300 hover:bg-slate-800">
+              <ChevronRight className="h-4 w-4" />
+            </button>
+          </div>
+          <div className="grid grid-cols-3 gap-2 text-center">
+            {[
+              { label: 'Total', valor: fromCentavos(resumoFatura.totalCentavos) },
+              { label: 'Pago', valor: fromCentavos(resumoFatura.pagoCentavos) },
+              { label: 'Restante', valor: fromCentavos(resumoFatura.restanteCentavos) },
+            ].map((item) => (
+              <div key={item.label} className="rounded-lg bg-slate-900 p-2">
+                <p className="text-[10px] text-slate-500">{item.label}</p>
+                <p className="mt-0.5 text-sm font-bold text-white">{valorMonetario(item.valor)}</p>
+              </div>
+            ))}
+          </div>
+          {datas.vencimentoISO !== datas.vencimentoOriginalISO && (
+            <p className="text-[10px] text-slate-400">Dia {formatarDiaMes(datas.vencimentoOriginalISO)} não é dia útil — o vencimento passa para {formatarDiaMes(datas.vencimentoISO)}.</p>
+          )}
+          {resumoFatura.status === 'anterior' && (
+            <p className="text-[10px] text-slate-400">Fatura de antes do controle por ciclo (Fase 1): considerada já paga no banco, sem cobrança nem alerta.</p>
+          )}
+          <div className="flex flex-wrap gap-2">
+            {podeConfirmarPagamento(resumoFatura) && (
+              <button
+                type="button"
+                onClick={() => onAbrirPagamento(cartao.id, competencia)}
+                className="flex min-h-11 flex-1 cursor-pointer items-center justify-center gap-2 rounded-xl bg-emerald-500 px-4 text-xs font-bold text-slate-950 transition hover:bg-emerald-400"
+              >
+                <Wallet className="h-4 w-4" /> Confirmar pagamento
+              </button>
+            )}
+            {resumo.pagamentos.length > 0 && (
+              <button
+                type="button"
+                onClick={() => onDesfazerPagamento(cartao.id, competencia)}
+                className="flex min-h-11 cursor-pointer items-center justify-center gap-2 rounded-xl border border-slate-600 px-4 text-xs font-semibold text-slate-200 transition hover:bg-slate-800"
+              >
+                <Undo2 className="h-4 w-4" /> Desfazer último pagamento
+              </button>
+            )}
+          </div>
+        </section>
+
         <div className="grid grid-cols-2 gap-2">
           {[
             { label: 'Limite Total', valor: limite },
-            { label: 'Fatura do Mês', valor: resumo.fatura },
+            { label: 'Total da Fatura', valor: resumo.fatura },
             { label: 'Limite Bloqueado', valor: resumo.limiteBloqueado },
             { label: 'Limite Disponível', valor: resumo.limiteDisponivel },
           ].map((item) => (
@@ -423,16 +527,16 @@ export default function CartoesTab({
         </div>
 
         {resumo.reembolsoJM > 0 && (
-          <div className="rounded-xl border border-amber-500/30 bg-amber-500/5 p-3">
+          <div id={`acerto-jm-${cartao.id}`} className="rounded-xl border border-amber-500/30 bg-amber-500/5 p-3">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div>
-                <p className="text-xs font-bold text-amber-200">Reembolso JM Docinhos neste cartão</p>
+                <p className="text-xs font-bold text-amber-200">Reembolso JM Docinhos nesta fatura</p>
                 <p className="mt-1 text-sm font-bold text-white">{valorMonetario(resumo.reembolsoJM)}</p>
               </div>
               <button
                 type="button"
                 disabled={(Number(dados.picpayDiaADiaDoceria) || 0) + (Number(dados.mercadoPagoDoceria) || 0) < resumo.reembolsoJM}
-                onClick={() => confirmarAcerto(cartao, resumo.reembolsoJM)}
+                onClick={() => confirmarAcerto(cartao, resumo.reembolsoJM, competencia)}
                 className="flex cursor-pointer items-center gap-1 rounded-lg bg-amber-400 px-2.5 py-2 text-[10px] font-bold text-slate-950 disabled:cursor-not-allowed disabled:opacity-50"
               >
                 <ArrowRightLeft className="h-3.5 w-3.5" /> Fazer Acerto com Cofrinho Doceria
@@ -474,16 +578,16 @@ export default function CartoesTab({
           </div>
         )}
 
-        {resumo.registros.length > 0 && (
+        {resumo.itens.length > 0 && (
           <div className="space-y-2 border-t border-slate-800 pt-3">
-            <p className="text-[10px] font-semibold uppercase tracking-wide text-slate-500">Compras registradas</p>
-            {resumo.registros.map((compra) => (
+            <p className="text-[10px] font-semibold uppercase tracking-wide text-slate-500">Compras nesta fatura</p>
+            {resumo.itens.map(({ compra, parcela, totalParcelas }) => (
               <div key={compra.id} className="flex items-start justify-between gap-2 rounded-lg bg-slate-950/60 p-2.5">
                 <div className="min-w-0">
                   <p className="truncate text-xs font-semibold text-slate-200">{compra.descricao}</p>
                   <p className="mt-0.5 text-[9px] text-slate-500">
-                    {compra.tipo === 'avista' ? 'À vista' : `${compra.parcelaAtual} de ${compra.totalParcelas}`} · {compra.categoria} · {compra.centroCusto}
-                    {compra.reembolsadoMes === mesAtual && ' · JM acertado'}
+                    {compra.tipo === 'avista' ? 'À vista' : `${parcela} de ${totalParcelas}`} · {compra.categoria} · {compra.centroCusto}
+                    {compra.reembolsadoMes === competencia && ' · JM acertado'}
                   </p>
                 </div>
                 <div className="flex shrink-0 items-center gap-2">
@@ -529,25 +633,36 @@ export default function CartoesTab({
   };
 
   const faturaConsolidada = cartoesFiltrados.reduce(
-    (total, cartao) => total + resumoCartao(cartao).fatura,
+    (total, cartao) => total + fromCentavos(resumoFaturaDo(cartao, competenciaFocoDo(cartao)).totalCentavos),
     0
   );
+  const corFormulario = REGEX_HEX.test(formCartao.corPersonalizada || '') ? formCartao.corPersonalizada : '';
+  const tokensFormulario = obterTokens({ modelo: formCartao.modelo, corPersonalizada: corFormulario });
 
   return (
     <>
+      <AlertasVencimento
+        alertas={alertas}
+        cartoes={cartoesAtivos}
+        ocultarSaldos={ocultarSaldos}
+        onConfirmarPagamento={onAbrirPagamento}
+      />
+
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h2 className="text-lg font-bold text-white">Meus cartões</h2>
           <p className="mt-1 text-xs text-slate-400">Limites, compras, parcelas e acertos em um só lugar.</p>
         </div>
         <div className="flex flex-wrap gap-2">
-          <button
-            type="button"
-            onClick={onVirarMes}
-            className="flex cursor-pointer items-center gap-2 rounded-xl bg-slate-800 px-4 py-2.5 text-xs font-semibold text-slate-200 transition hover:bg-slate-700"
-          >
-            <RotateCcw className="h-4 w-4" /> Virar Mês
-          </button>
+          {FLAGS.virarMesLegado && (
+            <button
+              type="button"
+              onClick={onVirarMes}
+              className="flex cursor-pointer items-center gap-2 rounded-xl bg-slate-800 px-4 py-2.5 text-xs font-semibold text-slate-200 transition hover:bg-slate-700"
+            >
+              <RotateCcw className="h-4 w-4" /> Virar Mês
+            </button>
+          )}
           <button
             type="button"
             onClick={iniciarNovoCartao}
@@ -588,7 +703,7 @@ export default function CartoesTab({
 
       <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-emerald-500/20 bg-gradient-to-r from-emerald-500/10 to-amber-500/5 p-4">
         <div>
-          <p className="text-[10px] font-semibold uppercase tracking-[0.16em] text-emerald-300">Fatura consolidada do mês</p>
+          <p className="text-[10px] font-semibold uppercase tracking-[0.16em] text-emerald-300">Fatura consolidada (faturas em foco)</p>
           <p className="mt-1 text-2xl font-black text-white">{valorMonetario(faturaConsolidada)}</p>
         </div>
         <p className="text-right text-[11px] text-slate-400">{cartoesFiltrados.length} cartão(ões) no filtro atual</p>
@@ -614,7 +729,7 @@ export default function CartoesTab({
         <div className="mb-3">
           <h3 className="text-sm font-bold text-white">Gastos por categoria neste mês</h3>
           <p className="mt-1 text-[10px] text-slate-500">
-            Inclui compras registradas neste mês e lançamentos anteriores com categoria; compras antigas sem detalhes continuam no saldo legado do cartão.
+            Considera as compras da fatura aberta de cada cartão (ciclo atual) e lançamentos antigos do mês com categoria.
           </p>
         </div>
         <div className="grid grid-cols-2 gap-2 sm:grid-cols-4 lg:grid-cols-7">
@@ -630,23 +745,18 @@ export default function CartoesTab({
       <section className="space-y-3 rounded-2xl border border-slate-800 bg-slate-900/80 p-5">
         <h3 className="text-sm font-bold text-white">Projeção geral de parcelas</h3>
         <div className="grid grid-cols-3 gap-2">
-          {mesesProjecao.map((mes, indice) => {
-            const valor = compras
-              .filter((compra) => compra.tipo === 'parcelada' && parcelasRestantes(compra) > indice)
-              .reduce((total, compra) => total + (Number(compra.valorParcela) || 0), 0);
-            return (
-              <div key={mes.chave} className="rounded-xl border border-slate-800 bg-slate-950/60 p-3 text-center">
-                <p className="text-[10px] capitalize text-slate-400">{mes.rotulo}</p>
-                <p className="mt-1 text-sm font-bold text-sky-200">{valorMonetario(valor)}</p>
-              </div>
-            );
-          })}
+          {projecaoGeral.map((mes) => (
+            <div key={mes.chave} className="rounded-xl border border-slate-800 bg-slate-950/60 p-3 text-center">
+              <p className="text-[10px] capitalize text-slate-400">{mes.rotulo}</p>
+              <p className="mt-1 text-sm font-bold text-sky-200">{valorMonetario(mes.valor)}</p>
+            </div>
+          ))}
         </div>
       </section>
 
       {modalCartaoAberto && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4">
-          <form onSubmit={salvarCartao} className="w-full max-w-lg space-y-4 rounded-2xl border border-slate-700 bg-slate-900 p-6">
+          <form onSubmit={salvarCartao} className="max-h-[92vh] w-full max-w-lg space-y-4 overflow-y-auto rounded-2xl border border-slate-700 bg-slate-900 p-6">
             <div className="flex items-center justify-between">
               <h3 className="font-bold text-white">{cartaoEmEdicao ? 'Editar cartão' : 'Cadastrar cartão'}</h3>
               <button type="button" onClick={() => { setModalCartaoAberto(false); setCartaoEmEdicao(null); }} aria-label="Fechar cadastro de cartão">
@@ -736,6 +846,29 @@ export default function CartoesTab({
                   />
                 </label>
               </div>
+              <div className="text-xs text-slate-400 sm:col-span-2">
+                <span>Cor personalizada (opcional)</span>
+                <div className="mt-1 flex flex-wrap items-center gap-2">
+                  <input
+                    type="color"
+                    aria-label="Escolher cor personalizada"
+                    value={corFormulario || tokensFormulario.marca}
+                    onChange={(event) => setFormCartao((atual) => ({ ...atual, corPersonalizada: event.target.value.toUpperCase() }))}
+                    className="h-11 w-14 cursor-pointer rounded-lg border border-slate-700 bg-slate-950"
+                  />
+                  <span
+                    className="flex h-11 flex-1 items-center rounded-lg px-3 text-xs font-bold"
+                    style={{ backgroundImage: `linear-gradient(135deg, ${tokensFormulario.gradDe}, ${tokensFormulario.gradAte})`, color: tokensFormulario.texto, border: `1px solid ${tokensFormulario.borda}` }}
+                  >
+                    {corFormulario ? `Cor própria ${corFormulario}` : `Cor oficial: ${formCartao.modelo}`}
+                  </span>
+                  {corFormulario && (
+                    <button type="button" onClick={() => setFormCartao((atual) => ({ ...atual, corPersonalizada: '' }))} className="min-h-11 cursor-pointer rounded-lg border border-slate-700 px-3 text-xs text-slate-300">
+                      Usar cor do banco
+                    </button>
+                  )}
+                </div>
+              </div>
             </div>
             {erroFormulario && <p role="alert" className="text-xs text-rose-300">{erroFormulario}</p>}
             <button type="submit" className="flex w-full cursor-pointer items-center justify-center gap-2 rounded-xl bg-emerald-500 py-3 text-sm font-bold text-slate-950 transition hover:bg-emerald-400">
@@ -750,7 +883,7 @@ export default function CartoesTab({
           <form onSubmit={registrarCompra} className="w-full max-w-lg space-y-4 rounded-2xl border border-slate-700 bg-slate-900 p-6">
             <div className="flex items-center justify-between">
               <div>
-                <h3 className="font-bold text-white">Nova compra</h3>
+                <h3 className="font-bold text-white">{formCompra.id ? 'Editar compra' : 'Nova compra'}</h3>
                 <p className="mt-1 text-xs text-slate-400">{cartaoParaCompra.apelido || cartaoParaCompra.nome}</p>
               </div>
               <button type="button" onClick={() => setCartaoParaCompra(null)} aria-label="Fechar compra">
@@ -796,7 +929,7 @@ export default function CartoesTab({
             {formCompra.tipo === 'parcelada' && (
               <div className="grid grid-cols-2 gap-3">
                 <label className="text-xs text-slate-400">
-                  Parcela atual
+                  Parcela atual (na fatura aberta)
                   <input
                     required
                     type="number"
@@ -845,7 +978,7 @@ export default function CartoesTab({
             </div>
             {erroFormulario && <p role="alert" className="text-xs text-rose-300">{erroFormulario}</p>}
             <button type="submit" className="flex w-full cursor-pointer items-center justify-center gap-2 rounded-xl bg-emerald-500 py-3 text-sm font-bold text-slate-950 transition hover:bg-emerald-400">
-              <Check className="h-4 w-4" /> Registrar compra
+              <Check className="h-4 w-4" /> {formCompra.id ? 'Salvar compra' : 'Registrar compra'}
             </button>
           </form>
         </div>

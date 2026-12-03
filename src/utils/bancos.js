@@ -1,3 +1,4 @@
+// Hex de fontes de terceiros — validar com conta-gotas no cartão/app oficial.
 const estilo = (gradiente, borda, destaque, badge, chip, texto, banco) => ({ gradiente, borda, destaque, badge, chip, texto, banco });
 
 export const ESTILOS_BANCO = {
@@ -11,6 +12,66 @@ export const ESTILOS_BANCO = {
   Outros: estilo('from-slate-700 via-slate-800 to-slate-950', 'border-slate-600', 'text-slate-200', 'bg-slate-500/20 text-slate-200', 'bg-slate-300', 'text-white', 'OUTROS'),
 };
 export const LISTA_BANCOS = Object.keys(ESTILOS_BANCO);
+
+// Tokens oficiais (hex) usados via `style`, porque o Tailwind não gera classes dinâmicas.
+const token = (marca, gradDe, gradAte, texto, badgeBg, badgeTexto, borda, acento = null) => ({ marca, gradDe, gradAte, texto, badgeBg, badgeTexto, borda, acento });
+export const TOKENS_BANCO = {
+  Nubank: token('#820AD1', '#820AD1', '#480673', '#FFFFFF', '#1E113C', '#C68EEA', '#AC5DE1'),
+  'Banco Inter': token('#FF5A00', '#CF4900', '#9C3700', '#FFFFFF', '#321E1B', '#FF9257', '#FF5A00'),
+  'Banco Inter Black': token('#FF5A00', '#262626', '#000000', '#FFFFFF', '#321E1B', '#FF9257', '#FF5A00'),
+  PicPay: token('#34AB4C', '#29873C', '#1F652D', '#FFFFFF', '#122A27', '#71C482', '#34AB4C'),
+  'Magazine Luiza / Magalu': token('#0086FF', '#0075DE', '#0058A8', '#FFFFFF', '#092544', '#61B4FF', '#0086FF'),
+  InfinitePay: token('#000000', '#000000', '#111827', '#FFFFFF', '#16210A', '#A3E635', '#A3E635', '#A3E635'),
+  // Mercado Pago (no lugar do modelo Mercado Livre, a pedido do Márcio): azul -> escuro.
+  'Mercado Pago': token('#00B1EA', '#00539F', '#0A1E3C', '#FFFFFF', '#0B2545', '#7DD3FC', '#00B1EA'),
+  Outros: token('#475569', '#334155', '#0F172A', '#FFFFFF', '#1E293B', '#CBD5E1', '#475569'),
+};
+
+const REGEX_HEX = /^#?([0-9a-f]{6})$/i;
+const hexParaRgb = (hex) => {
+  const valor = REGEX_HEX.exec(String(hex || '').trim())?.[1];
+  if (!valor) return null;
+  return [0, 2, 4].map((i) => parseInt(valor.slice(i, i + 2), 16));
+};
+const rgbParaHex = (rgb) => `#${rgb.map((c) => Math.round(c).toString(16).padStart(2, '0')).join('').toUpperCase()}`;
+/** Mistura `hex` com preto (alvo 0) ou branco (alvo 255) na proporção `fator` (0..1). */
+export const misturarCor = (hex, alvo, fator) => {
+  const rgb = hexParaRgb(hex);
+  return rgb ? rgbParaHex(rgb.map((c) => c + (alvo - c) * fator)) : null;
+};
+/** Luminância relativa WCAG. */
+export const luminancia = (hex) => {
+  const rgb = hexParaRgb(hex);
+  if (!rgb) return 0;
+  const [r, g, b] = rgb.map((c) => {
+    const s = c / 255;
+    return s <= 0.03928 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4;
+  });
+  return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+};
+export const contraste = (hexA, hexB) => {
+  const [a, b] = [luminancia(hexA), luminancia(hexB)].sort((x, y) => y - x);
+  return (a + 0.05) / (b + 0.05);
+};
+
+/** Tokens do cartão: cor personalizada (hex) > modelo > Outros. */
+export const obterTokens = (cartao) => {
+  const personalizada = hexParaRgb(cartao?.corPersonalizada) ? rgbParaHex(hexParaRgb(cartao.corPersonalizada)) : null;
+  if (personalizada) {
+    const gradAte = misturarCor(personalizada, 0, 0.4);
+    const texto = contraste('#FFFFFF', gradAte) >= contraste('#0F172A', personalizada) ? '#FFFFFF' : '#0F172A';
+    return token(
+      personalizada,
+      personalizada,
+      gradAte,
+      texto,
+      misturarCor(personalizada, 0, 0.78),
+      misturarCor(personalizada, 255, 0.45),
+      misturarCor(personalizada, 255, 0.2),
+    );
+  }
+  return TOKENS_BANCO[cartao?.modelo] || TOKENS_BANCO.Outros;
+};
 
 export const parseInputBRL = (valor) => {
   const texto = String(valor ?? '').trim();
