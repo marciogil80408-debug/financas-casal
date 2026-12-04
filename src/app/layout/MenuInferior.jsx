@@ -11,10 +11,11 @@ export default function MenuInferior({ aba, setAba }) {
           <button
             key={item.id}
             onClick={() => setAba(item.id)}
-            className={`flex flex-col items-center gap-1 px-2 py-1 rounded-xl transition ${ativo ? 'text-emerald-400' : 'text-slate-400'}`}
+            aria-current={ativo ? 'page' : undefined}
+            className={`flex min-h-11 min-w-0 flex-1 flex-col items-center justify-center gap-1 px-1 py-1 rounded-xl transition ${ativo ? 'text-emerald-400' : 'text-slate-400'}`}
           >
-            <Icon className="w-5 h-5" />
-            <span className="text-[10px] font-medium">{item.label}</span>
+            <Icon className="w-5 h-5" aria-hidden="true" />
+            <span className="text-[10px] font-medium truncate max-w-full">{item.labelCurto || item.label}</span>
           </button>
         );
       })}

@@ -30,6 +30,7 @@ import useBackup from '../features/backup/useBackup';
 import ModalBackup from '../features/backup/ModalBackup';
 import InputRestaurarBackup from '../features/backup/InputRestaurarBackup';
 import { simulacaoPedidaNaUrl } from '../data/v3/flagsV3';
+const ComoEstouTab = lazy(() => import('../features/painel/ComoEstouTab'));
 const CartoesTab = lazy(() => import('../features/cartoes/CartoesTab'));
 const DoceriaTab = lazy(() => import('../features/doceria/DoceriaTab'));
 const InvestirTab = lazy(() => import('../features/investir/InvestirTab'));
@@ -205,6 +206,10 @@ export default function App() {
               onAbrirPagamento={cartoes.abrirPagamentoFatura}
               ocultarSaldos={ocultarSaldos}
             />
+          )}
+
+          {aba === 'painel' && (
+            <ComoEstouTab dados={dados} hojeISO={hoje} ocultarSaldos={ocultarSaldos} />
           )}
 
           {aba === 'cartoes' && (

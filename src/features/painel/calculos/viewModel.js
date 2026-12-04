@@ -3,6 +3,7 @@
 import { formatarCentavos, fromCentavos } from '../../../utils/fatura';
 import { hojeISO as hojeLocalISO, mesDe, nomeDoMes, somarMeses } from '../../../utils/datas';
 import { formatarPercentualBR } from '../../../utils/simulacao';
+import { obterTokens } from '../../../utils/bancos';
 import { gastosPorCategoria } from './categorias';
 import { fluxoDoMes } from './fluxo';
 import { indicadoresComoEstou } from './indicadores';
@@ -33,8 +34,14 @@ export const criarFormatadores = (ocultarSaldos) => {
   const valor = (centavos) => (ocultarSaldos ? MASCARA_VALOR : formatarCentavos(centavos));
   return {
     valor,
-    /** Eixo e tooltip dos gráficos recebem reais (número), não centavos. */
-    eixo: (reais) => (ocultarSaldos ? '•••' : formatarCentavos(Math.round(Number(reais || 0) * 100))),
+    /** Eixo e tooltip dos gráficos recebem reais (número), não centavos. Eixo compacto: R$ 850 / R$ 1,2 mil. */
+    eixo: (reais) => {
+      if (ocultarSaldos) return '•••';
+      const numero = Number(reais) || 0;
+      return Math.abs(numero) < 1000
+        ? `R$ ${Math.round(numero)}`
+        : `R$ ${(numero / 1000).toLocaleString('pt-BR', { minimumFractionDigits: 0, maximumFractionDigits: 1 })} mil`;
+    },
     tooltip: (reais) => (ocultarSaldos ? MASCARA_VALOR : formatarCentavos(Math.round(Number(reais || 0) * 100))),
     percentual: (numero, casas = 1) => (numero === null || numero === undefined || !Number.isFinite(numero) ? '—' : formatarPercentualBR(numero, casas)),
   };
@@ -134,6 +141,8 @@ export const montarViewModelPainel = (dados, opcoes = {}) => {
       emAndamento: ponto.emAndamento,
       futuro: ponto.futuro,
       temRegistro: ponto.temRegistro,
+      /** Segunda linha do eixo: "—" marca mês sem registro (legenda explica). */
+      marcaEixo: ponto.temRegistro ? '' : '—',
       tooltip: `${nomeDoMes(ponto.mes, true)}${sufixo}: Pessoal ${fmt.valor(ponto.pessoalCentavos)} · Empresa ${fmt.valor(ponto.empresaCentavos)} · Total ${totalTexto}`,
     };
   });
@@ -142,7 +151,7 @@ export const montarViewModelPainel = (dados, opcoes = {}) => {
     titulo: 'Evolução mensal de gastos',
     pontos: pontosEvolucao,
     suficiente: mesesPassadosComRegistro >= 2,
-    legenda: { pessoal: 'Pessoal', empresa: 'Empresa (Doceria JM)', futuro: 'Comprometido (parcelas já compradas)', emAndamento: '* mês em andamento' },
+    legenda: { pessoal: 'Pessoal', empresa: 'Empresa (Doceria JM)', futuro: 'Comprometido (parcelas já compradas)', emAndamento: '* mês em andamento', semRegistro: '— sem registro' },
     ariaLabel: pontosEvolucao.length
       ? `Gráfico de barras empilhadas, gastos Pessoal e Empresa por mês de vencimento, de ${nomeDoMes(pontosEvolucao[0].mes, true)} a ${nomeDoMes(pontosEvolucao.at(-1).mes, true)}. ${pontosEvolucao.map((p) => p.tooltip).join('. ')}`
       : 'Sem gastos registrados no período.',
@@ -239,6 +248,7 @@ export const montarViewModelPainel = (dados, opcoes = {}) => {
   // --- Uso de limite ------------------------------------------------------------------------------
   const usos = usoDeLimitePorCartao({ dados, hojeISO })
     .filter((uso) => filtros.titular === 'todos' || uso.titular === filtros.titular);
+  const cartaoPorId = new Map((Array.isArray(dados?.cartoes) ? dados.cartoes : []).map((cartao) => [String(cartao?.id), cartao]));
   const limites = {
     titulo: 'Uso de limite por cartão',
     referencias: [{ valor: 70, rotulo: 'Atenção (70%)' }, { valor: 90, rotulo: 'Crítico (90%)' }],
@@ -246,6 +256,8 @@ export const montarViewModelPainel = (dados, opcoes = {}) => {
       cartaoId: uso.cartaoId,
       nome: uso.nome,
       banco: uso.banco,
+      /** Cor oficial do banco (tokens da Fase 1) para o chip; o nome do cartão vai sempre junto. */
+      corBanco: obterTokens(cartaoPorId.get(String(uso.cartaoId))).marca,
       percentual: Math.min(100, uso.percentual),
       percentualTexto: fmt.percentual(uso.percentual),
       faixa: uso.faixa,
@@ -309,7 +321,9 @@ export const montarViewModelPainel = (dados, opcoes = {}) => {
     emAndamento,
     emAndamentoTexto: emAndamento ? 'mês em andamento' : '',
     filtros,
-    filtrosTexto: `${filtros.titular === 'todos' ? 'Todos' : filtros.titular} · ${ROTULO_FILTRO_CENTRO[filtros.centro] || 'Tudo'} · ${periodo} meses`,
+    // Decisão 2 (aprovada): saídas do caixa da Doceria não têm titular e só entram em "Todos".
+    notaTitular: filtros.titular === 'todos' ? '' : 'Despesas do caixa da Doceria JM aparecem só em "Todos".',
+    filtrosTexto:`${filtros.titular === 'todos' ? 'Todos' : filtros.titular} · ${ROTULO_FILTRO_CENTRO[filtros.centro] || 'Tudo'} · ${periodo} meses`,
     periodo,
     ocultarSaldos,
     kpis,

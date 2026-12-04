@@ -38,7 +38,9 @@ describe('montarViewModelPainel — privacidade e formatação', () => {
     expect(vm.kpis.sobra.valor).toBe('R$ 13.071,20');
     expect(vm.kpis.taxaPoupanca.rendaTexto).toBe('Renda deste mês: R$ 14.000,00 (estimada)');
     expect(vm.pessoalEmpresa.fluxo.doceria.saldo).toBe('R$ 1.536,27');
-    expect(vm.formatar.eixo(1234.56)).toBe('R$ 1.234,56');
+    expect(vm.formatar.eixo(1234.56)).toBe('R$ 1,2 mil');
+    expect(vm.formatar.eixo(850)).toBe('R$ 850');
+    expect(vm.formatar.tooltip(1234.56)).toBe('R$ 1.234,56');
     expect(todasAsStrings(vm).some((texto) => REGEX_VALOR.test(texto))).toBe(true);
   });
 
