@@ -1,0 +1,62 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<feed xmlns:yt="http://www.youtube.com/xml/schemas/2015" xmlns:media="http://search.yahoo.com/mrss/" xmlns="http://www.w3.org/2005/Atom">
+ <link rel="self" href="http://www.youtube.com/feeds/videos.xml?playlist_id=UULFxxxxxxxxxxxxxxxxxxxxxx"/>
+ <id>yt:playlist:UULFxxxxxxxxxxxxxxxxxxxxxx</id>
+ <yt:playlistId>UULFxxxxxxxxxxxxxxxxxxxxxx</yt:playlistId>
+ <yt:channelId>UCxxxxxxxxxxxxxxxxxxxxxx</yt:channelId>
+ <title>Canal Exemplo</title>
+ <author>
+  <name>Canal Exemplo</name>
+  <uri>https://www.youtube.com/channel/UCxxxxxxxxxxxxxxxxxxxxxx</uri>
+ </author>
+ <published>2019-01-01T00:00:00+00:00</published>
+ <entry>
+  <id>yt:video:vid000003</id>
+  <yt:videoId>vid000003</yt:videoId>
+  <yt:channelId>UCxxxxxxxxxxxxxxxxxxxxxx</yt:channelId>
+  <title>Carteira de dezembro: AAAA11 &amp; BBBB3 (atualização)</title>
+  <link rel="alternate" href="https://www.youtube.com/watch?v=vid000003"/>
+  <author>
+   <name>Canal Exemplo</name>
+   <uri>https://www.youtube.com/channel/UCxxxxxxxxxxxxxxxxxxxxxx</uri>
+  </author>
+  <published>2026-12-02T15:00:00+00:00</published>
+  <updated>2026-12-02T16:10:00+00:00</updated>
+  <media:group>
+   <media:title>Carteira de dezembro: AAAA11 &amp; BBBB3 (atualização)</media:title>
+   <media:content url="https://www.youtube.com/v/vid000003?version=3" type="application/x-shockwave-flash" width="640" height="390"/>
+   <media:thumbnail url="https://i1.ytimg.com/vi/vid000003/hqdefault.jpg" width="480" height="360"/>
+   <media:description>Os ativos do mês: #AAAA11, CCCC4 e o &#39;queridinho&#39; BBBB3.
+Não é o BDR DDDD34. Material educativo &quot;sem recomendação&quot;.</media:description>
+   <media:community>
+    <media:starRating count="10" average="5.00" min="1" max="5"/>
+    <media:statistics views="100"/>
+   </media:community>
+  </media:group>
+ </entry>
+ <entry>
+  <id>yt:video:vid000002</id>
+  <yt:videoId>vid000002</yt:videoId>
+  <yt:channelId>UCxxxxxxxxxxxxxxxxxxxxxx</yt:channelId>
+  <title>Live de fim de mês</title>
+  <link rel="alternate" href="https://www.youtube.com/watch?v=vid000002"/>
+  <published>2026-12-01T02:30:00+00:00</published>
+  <updated>2026-12-01T03:00:00+00:00</updated>
+  <media:group>
+   <media:title>Live de fim de mês</media:title>
+   <media:description>Conversa sobre EEEE11.</media:description>
+  </media:group>
+ </entry>
+ <entry>
+  <id>yt:video:vid000001</id>
+  <yt:videoId>vid000001</yt:videoId>
+  <yt:channelId>UCxxxxxxxxxxxxxxxxxxxxxx</yt:channelId>
+  <title>Resumo de novembro</title>
+  <link rel="alternate" href="https://www.youtube.com/watch?v=vid000001"/>
+  <published>2026-11-05T12:00:00+00:00</published>
+  <updated>2026-11-05T12:00:00+00:00</updated>
+  <media:group>
+   <media:title>Resumo de novembro</media:title>
+  </media:group>
+ </entry>
+</feed>

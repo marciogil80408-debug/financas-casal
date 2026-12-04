@@ -1,0 +1,17 @@
+{
+  "name": "financas-casal-radar-job",
+  "private": true,
+  "version": "0.0.0",
+  "description": "Job do Radar mensal e das cotações (GitHub Actions). Isolado do app: nunca importado por src/.",
+  "type": "module",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "radar": "node radar.mjs --tarefa=radar",
+    "cotacoes": "node radar.mjs --tarefa=cotacoes"
+  },
+  "dependencies": {
+    "firebase-admin": "^14.5.1"
+  }
+}

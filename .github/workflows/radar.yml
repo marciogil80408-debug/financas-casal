@@ -1,0 +1,65 @@
+# Job do Radar mensal ("A Cara da Riqueza") e das cotações de fechamento. Ver docs/RADAR-JOB.md.
+# Logs: SOMENTE contagens e status (tratar sempre como repositório público).
+name: Radar mensal e cotações
+
+on:
+  schedule:
+    - cron: '0 12 1-7 * *'   # 09h Brasília, dias 1 a 7: tarefa radar
+    - cron: '0 22 * * 1-5'   # 19h Brasília, segunda a sexta: tarefa cotações
+  workflow_dispatch:
+    inputs:
+      tarefa:
+        description: 'Tarefa'
+        type: choice
+        options: [radar, cotacoes]
+        default: radar
+      dry_run:
+        description: 'Dry-run (lê, mostra o plano e não grava nada)'
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: radar-job
+  cancel-in-progress: false
+
+jobs:
+  radar:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    defaults:
+      run:
+        working-directory: scripts/radar
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: scripts/radar/package-lock.json
+
+      - run: npm ci --no-audit --no-fund
+
+      - name: Executar o job
+        env:
+          # Agendado: a tarefa vem do cron e grava de verdade. Manual: vem dos inputs (dry-run por padrão).
+          TAREFA: ${{ github.event_name == 'workflow_dispatch' && inputs.tarefa || (github.event.schedule == '0 12 1-7 * *' && 'radar' || 'cotacoes') }}
+          DRY_RUN: ${{ github.event_name == 'workflow_dispatch' && inputs.dry_run }}
+          RADAR_HOUSEHOLDS: ${{ vars.RADAR_HOUSEHOLDS || 'casa-marcio-joelia' }}
+          FIREBASE_SERVICE_ACCOUNT: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
+          BRAPI_TOKEN: ${{ secrets.BRAPI_TOKEN }}
+        run: |
+          case "$TAREFA" in
+            radar|cotacoes) ;;
+            *) echo "tarefa inválida"; exit 2 ;;
+          esac
+          if [ "$DRY_RUN" = "true" ]; then
+            node radar.mjs --tarefa="$TAREFA" --dry-run
+          else
+            node radar.mjs --tarefa="$TAREFA"
+          fi

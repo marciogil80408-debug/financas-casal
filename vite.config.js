@@ -32,6 +32,8 @@ export default defineConfig({
     projects: [
       { extends: true, test: { name: 'unidade', include: ['src/**/*.test.js'], exclude: ['src/**/*.carga.test.js'] } },
       { extends: true, test: { name: 'carga', include: ['src/**/*.carga.test.js'], sequence: { groupOrder: 1 } } },
+      // Fase 4 (Etapa B): partes puras do job do radar (scripts/radar/lib); nunca o node_modules do job.
+      { extends: true, test: { name: 'job', include: ['scripts/**/*.test.mjs'], exclude: ['**/node_modules/**'] } },
     ],
   },
 })
