@@ -8,6 +8,7 @@ import useConfirm from '../../shared/hooks/useConfirm';
 import { fromCentavos } from '../../utils/fatura';
 import AlertasVencimento from '../cartoes/AlertasVencimento';
 import { META_RESERVA_PESSOAL, progressoReserva } from '../painel/calculos/reserva';
+import ResumoComoEstou from '../painel/ResumoComoEstou';
 
 const META_CASA = 8000;
 const nomeCofrinho = (id) => ({ picpayMarcio121: 'PicPay Márcio 121%', picpayJoelia110: 'Cofrinho 110% CDI', nubankMarcio: 'Nubank Márcio', nubankJoelia: 'Nubank Joélia', mercadoPago: 'Mercado Pago' }[id] || id);
@@ -278,6 +279,8 @@ export default function InicioTab({
         ocultarSaldos={ocultarSaldos}
         onConfirmarPagamento={onAbrirPagamento}
       />
+
+      <ResumoComoEstou dados={dados} hojeISO={hojeISO} ocultarSaldos={ocultarSaldos} onAbrirAba={onAbrirAba} />
 
       <div className="flex justify-end">
         <button type="button" onClick={abrirNovoExtra} className="cursor-pointer rounded-xl bg-sky-400 px-4 py-2 text-xs font-bold text-slate-950 transition hover:bg-sky-300">+ Novo Cofrinho</button>

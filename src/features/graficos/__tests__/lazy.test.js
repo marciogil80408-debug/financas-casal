@@ -3,11 +3,20 @@
 import { readFileSync } from 'node:fs';
 import { createElement as h } from 'react';
 import { renderToString } from 'react-dom/server';
-import { describe, expect, it } from 'vitest';
+import { afterAll, describe, expect, it } from 'vitest';
 import * as graficos from '../index';
 import { ALTURA_GRAFICO } from '../cores';
 
 const FONTE_INDEX = readFileSync(new URL('../index.jsx', import.meta.url), 'utf8');
+
+// Renderizar um wrapper dispara o import() real do gráfico (Recharts). Espera esses imports
+// terminarem antes de encerrar o arquivo, para o worker não ser derrubado com import pendente.
+afterAll(async () => {
+  await Promise.all([
+    import('../GraficoEvolucaoMensal'), import('../GraficoCategorias'), import('../GraficoPessoalEmpresa'),
+    import('../GraficoUsoLimite'), import('../GraficoProjecaoParcelas'),
+  ]);
+}, 60000);
 
 const NOVOS = {
   GraficoEvolucaoMensal: 'padrao',

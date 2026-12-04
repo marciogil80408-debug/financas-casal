@@ -27,6 +27,11 @@ export default defineConfig({
   },
   test: {
     environment: 'node',
-    include: ['src/**/*.test.js'],
+    // Fase 3 (C4): o teste de carga (*.carga.test.js) mede tempo com performance.now(); roda sozinho,
+    // depois dos demais (groupOrder 1), para a medida não sofrer com a suíte inteira em paralelo.
+    projects: [
+      { extends: true, test: { name: 'unidade', include: ['src/**/*.test.js'], exclude: ['src/**/*.carga.test.js'] } },
+      { extends: true, test: { name: 'carga', include: ['src/**/*.carga.test.js'], sequence: { groupOrder: 1 } } },
+    ],
   },
 })

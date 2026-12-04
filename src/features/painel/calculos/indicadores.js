@@ -2,7 +2,7 @@
 import { alertasDeVencimento, toCentavos } from '../../../utils/fatura';
 import { FONTES, ehTransferencia } from './classificacao';
 import { rendaDoMes } from './fluxo';
-import { usoDeLimitePorCartao } from './limites';
+import { comprasRelevantesDoCartao, usoDeLimitePorCartao } from './limites';
 import { progressoReserva } from './reserva';
 import { totaisDoMes } from './serieMensal';
 
@@ -28,7 +28,11 @@ const PESO_NIVEL = { verde: 0, amarelo: 1, vermelho: 2 };
  */
 export const saudeDasFaturas = ({ dados, hojeISO }) => {
   const usos = usoDeLimitePorCartao({ dados, hojeISO });
-  const alertas = alertasDeVencimento({ cartoes: dados?.cartoes, compras: dados?.comprasCartao, faturas: dados?.faturas, hojeISO });
+  // Mesmo resultado de alertasDeVencimento com todas as compras: cada cartão recebe só as que ainda
+  // podem ter parcela na janela de faturas (ver comprasRelevantesDoCartao). Desempenho, C4.
+  const alertas = (Array.isArray(dados?.cartoes) ? dados.cartoes : []).flatMap((cartao) => (cartao ? alertasDeVencimento({
+    cartoes: [cartao], compras: comprasRelevantesDoCartao(dados, cartao, hojeISO), faturas: dados?.faturas, hojeISO,
+  }) : []));
   const porCartao = usos.map((uso) => {
     const doCartao = alertas.filter((alerta) => String(alerta.cartaoId) === String(uso.cartaoId));
     const atrasadas = doCartao.filter((alerta) => alerta.tipo === 'atrasada').length;

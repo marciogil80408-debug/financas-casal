@@ -1,11 +1,12 @@
 // Moldura comum dos gráficos do painel (sem Recharts): título, área role="img" com aria-label
 // já mascarado do view-model, legenda em texto e o botão "Ver em tabela".
+// Com `estadoVazio` (histórico curto, sem cartão) mostra o aviso no lugar do gráfico e não monta o Recharts.
 import { useId, useState } from 'react';
 import { Table2 } from 'lucide-react';
 import { ALTURA_GRAFICO } from './cores';
 import TabelaAcessivel from './TabelaAcessivel';
 
-export default function MolduraGrafico({ titulo, subtitulo, ariaLabel, tabela, altura = 'padrao', legenda = null, rodape = null, children }) {
+export default function MolduraGrafico({ titulo, subtitulo, ariaLabel, tabela, altura = 'padrao', legenda = null, rodape = null, estadoVazio = null, children }) {
   const [tabelaAberta, setTabelaAberta] = useState(false);
   const idTabela = useId();
   return (
@@ -25,10 +26,18 @@ export default function MolduraGrafico({ titulo, subtitulo, ariaLabel, tabela, a
           <Table2 className="h-4 w-4" aria-hidden="true" /> {tabelaAberta ? 'Ocultar tabela' : 'Ver em tabela'}
         </button>
       </div>
-      {legenda && <div className="mt-3 flex flex-wrap gap-x-4 gap-y-1 text-xs text-slate-300">{legenda}</div>}
-      <div role="img" aria-label={ariaLabel} className={`mt-3 w-full ${ALTURA_GRAFICO[altura] || ALTURA_GRAFICO.padrao}`}>
-        {children}
-      </div>
+      {legenda && !estadoVazio && <div className="mt-3 flex flex-wrap gap-x-4 gap-y-1 text-xs text-slate-300">{legenda}</div>}
+      {estadoVazio
+        ? (
+          <div data-estado-vazio="" className="mt-3 flex min-h-[120px] flex-col items-center justify-center gap-3 rounded-xl border border-dashed border-slate-700 p-4 text-center text-sm text-slate-300">
+            {estadoVazio}
+          </div>
+        )
+        : (
+          <div role="img" aria-label={ariaLabel} className={`mt-3 w-full ${ALTURA_GRAFICO[altura] || ALTURA_GRAFICO.padrao}`}>
+            {children}
+          </div>
+        )}
       {rodape}
       <div id={idTabela} hidden={!tabelaAberta}>
         {tabelaAberta && <TabelaAcessivel tabela={tabela} />}

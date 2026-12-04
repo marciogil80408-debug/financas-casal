@@ -1,9 +1,12 @@
-// Aba "Como estou": painel de leitura (não grava nada). Todos os números e textos vêm de
-// montarViewModelPainel (já mascarados pelo olho de privacidade); os gráficos são lazy (Recharts sob demanda).
-import { useMemo, useState } from 'react';
-import { AlertTriangle, CheckCircle2, ChevronLeft, ChevronRight, CircleSlash, Info, XCircle } from 'lucide-react';
+// Aba "Como estou": painel de leitura. Todos os números e textos vêm de montarViewModelPainel (já mascarados
+// pelo olho de privacidade); os gráficos são lazy (Recharts sob demanda). A única gravação é a ação explícita
+// "Informar renda real" (modal), que chama onSalvarRendaMensal; nenhum efeito grava dados.
+import { useCallback, useMemo, useState } from 'react';
+import { AlertTriangle, CheckCircle2, ChevronLeft, ChevronRight, CircleSlash, CreditCard, Info, Pencil, XCircle } from 'lucide-react';
 import { mesDe, somarMeses } from '../../utils/datas';
 import { montarViewModelPainel } from './calculos/viewModel';
+import { rendaDoMes } from './calculos/fluxo';
+import ModalRendaReal from './ModalRendaReal';
 import {
   GraficoCategorias,
   GraficoEvolucaoMensal,
@@ -71,17 +74,36 @@ function CartaoKpi({ titulo, ariaLabel, children }) {
   );
 }
 
-export default function ComoEstouTab({ dados, hojeISO, ocultarSaldos = true }) {
+function AtalhoCadastrarCartao({ texto, rotulo, onAbrirAba }) {
+  return (
+    <>
+      <p>{texto}</p>
+      {onAbrirAba && (
+        <button type="button" onClick={() => onAbrirAba('cartoes')} className="inline-flex min-h-11 items-center gap-2 rounded-xl bg-sky-400 px-4 text-xs font-bold text-slate-950 hover:bg-sky-300">
+          <CreditCard className="h-4 w-4" aria-hidden="true" /> {rotulo}
+        </button>
+      )}
+    </>
+  );
+}
+
+export default function ComoEstouTab({ dados, hojeISO, ocultarSaldos = true, onAbrirAba, onSalvarRendaMensal }) {
   const mesAtual = mesDe(hojeISO);
   const [mes, setMes] = useState(mesAtual);
   const [titular, setTitular] = useState('todos');
   const [centro, setCentro] = useState('todos');
   const [periodo, setPeriodo] = useState(6);
+  const [modalRendaAberto, setModalRendaAberto] = useState(false);
 
+  // Memorizado pelas dependências exatas: só recalcula quando dados, mês, filtros, olho, hoje ou período mudam.
+  const filtros = useMemo(() => ({ titular, centro }), [titular, centro]);
   const vm = useMemo(
-    () => montarViewModelPainel(dados, { mes, filtros: { titular, centro }, ocultarSaldos, hojeISO, periodo }),
-    [dados, mes, titular, centro, ocultarSaldos, hojeISO, periodo],
+    () => montarViewModelPainel(dados, { mes, filtros, ocultarSaldos, hojeISO, periodo }),
+    [dados, mes, filtros, ocultarSaldos, hojeISO, periodo],
   );
+  // Renda em vigor no mês (valor cru) só para o modal; calculada apenas com o modal aberto.
+  const renda = useMemo(() => (modalRendaAberto ? rendaDoMes({ dados, mes }) : null), [modalRendaAberto, dados, mes]);
+  const fecharModalRenda = useCallback(() => setModalRendaAberto(false), []);
   const { kpis } = vm;
   const saude = ESTILO_SAUDE[kpis.saude.icone] || ESTILO_SAUDE.vazio;
   const IconeSaude = saude.Icone;
@@ -123,6 +145,11 @@ export default function ComoEstouTab({ dados, hojeISO, ocultarSaldos = true }) {
           <p className={`mt-1 text-3xl font-bold tabular-nums ${kpis.taxaPoupanca.negativa ? 'text-rose-300' : 'text-white'}`}>{kpis.taxaPoupanca.valor}</p>
           <p className="mt-2 text-xs text-slate-300">{kpis.taxaPoupanca.rendaTexto}</p>
           {kpis.taxaPoupanca.rendaEstimada && <span className="mt-1 inline-block rounded-full border border-amber-400/40 px-2 py-0.5 text-[11px] font-semibold text-amber-200">Renda estimada</span>}
+          {onSalvarRendaMensal && (
+            <button type="button" onClick={() => setModalRendaAberto(true)} className="mt-2 flex min-h-11 items-center gap-1.5 rounded-xl border border-sky-400/40 px-3 text-xs font-semibold text-sky-200 hover:border-sky-300">
+              <Pencil className="h-3.5 w-3.5" aria-hidden="true" /> {kpis.taxaPoupanca.acaoRendaTexto}
+            </button>
+          )}
           <p className="mt-1 text-xs text-slate-400">{kpis.taxaPoupanca.gastosTexto}</p>
           {kpis.taxaPoupanca.proLaboreTexto && <p className="mt-1 text-xs text-slate-400">{kpis.taxaPoupanca.proLaboreTexto}</p>}
         </CartaoKpi>
@@ -171,6 +198,7 @@ export default function ComoEstouTab({ dados, hojeISO, ocultarSaldos = true }) {
         subtitulo="Por mês de vencimento da fatura"
         ariaLabel={vm.evolucao.ariaLabel}
         tabela={vm.evolucao.tabela}
+        estadoVazio={vm.evolucao.suficiente ? null : <p>{vm.estados.semHistoricoTexto}</p>}
         legenda={<>
           <ItemLegenda cor={CORES_PAINEL.pessoal} texto={vm.evolucao.legenda.pessoal} />
           <ItemLegenda cor={CORES_PAINEL.empresa} texto={vm.evolucao.legenda.empresa} />
@@ -189,10 +217,15 @@ export default function ComoEstouTab({ dados, hojeISO, ocultarSaldos = true }) {
           subtitulo={vm.rotuloMes}
           ariaLabel={vm.categorias.ariaLabel}
           tabela={vm.categorias.tabela}
-          legenda={<>
-            <ItemLegenda cor={CORES_PAINEL.categoria} texto="Mês escolhido" />
-            <span className="inline-flex items-center gap-1.5"><span aria-hidden="true" className="inline-block h-3 w-0.5 rounded" style={{ backgroundColor: CORES_PAINEL.mesAnterior }} />Mês anterior</span>
-          </>}
+          estadoVazio={vm.categorias.itens.length === 0 ? <p>{vm.categorias.ariaLabel}</p> : null}
+          legenda={vm.categorias.suficiente
+            ? (
+              <>
+                <ItemLegenda cor={CORES_PAINEL.categoria} texto="Mês escolhido" />
+                <span className="inline-flex items-center gap-1.5"><span aria-hidden="true" className="inline-block h-3 w-0.5 rounded" style={{ backgroundColor: CORES_PAINEL.mesAnterior }} />Mês anterior</span>
+              </>
+            )
+            : <span className="inline-flex items-center gap-1.5 text-slate-400"><Info className="h-3.5 w-3.5" aria-hidden="true" />{vm.estados.semHistoricoTexto}</span>}
         >
           <GraficoCategorias categorias={vm.categorias} />
         </MolduraGrafico>
@@ -250,6 +283,9 @@ export default function ComoEstouTab({ dados, hojeISO, ocultarSaldos = true }) {
           subtitulo="Faturas não pagas + parcelas futuras"
           ariaLabel={vm.limites.ariaLabel}
           tabela={vm.limites.tabela}
+          estadoVazio={vm.limites.semCartao
+            ? <AtalhoCadastrarCartao texto={vm.estados.semCartaoTexto} rotulo={vm.estados.cadastrarCartaoTexto} onAbrirAba={onAbrirAba} />
+            : null}
           legenda={<>
             <ItemLegenda cor={COR_FAIXA.ok} texto="OK (< 70%)" />
             <ItemLegenda cor={COR_FAIXA.atencao} texto="Atenção (≥ 70%)" />
@@ -265,11 +301,14 @@ export default function ComoEstouTab({ dados, hojeISO, ocultarSaldos = true }) {
           subtitulo="Próximos 6 meses · só parcelas já compradas"
           ariaLabel={vm.parcelas.ariaLabel}
           tabela={vm.parcelas.tabela}
+          estadoVazio={vm.parcelas.semCartao
+            ? <AtalhoCadastrarCartao texto={vm.estados.semCartaoTexto} rotulo={vm.estados.cadastrarCartaoTexto} onAbrirAba={onAbrirAba} />
+            : null}
           legenda={<>
             <ItemLegenda cor={CORES_PAINEL.pessoal} texto="Pessoal" listrado />
             <ItemLegenda cor={CORES_PAINEL.empresa} texto="Empresa (Doceria JM)" listrado />
           </>}
-          rodape={(
+          rodape={vm.parcelas.semCartao ? null : (
             <details className="mt-3 rounded-xl border border-slate-800">
               <summary className="flex min-h-11 cursor-pointer items-center px-3 text-xs font-semibold text-slate-200">Ver por cartão</summary>
               <div className="px-3 pb-3"><TabelaAcessivel tabela={vm.parcelas.tabelaPorCartao} /></div>
@@ -292,6 +331,18 @@ export default function ComoEstouTab({ dados, hojeISO, ocultarSaldos = true }) {
           </ul>
         )}
       </section>
+
+      {modalRendaAberto && renda && onSalvarRendaMensal && (
+        <ModalRendaReal
+          mes={mes}
+          rotuloMes={vm.rotuloMes}
+          rendaAtualCentavos={renda.centavos}
+          estimada={renda.estimada}
+          ocultarSaldos={ocultarSaldos}
+          onSalvar={onSalvarRendaMensal}
+          onFechar={fecharModalRenda}
+        />
+      )}
     </div>
   );
 }

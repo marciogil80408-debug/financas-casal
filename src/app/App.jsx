@@ -18,6 +18,7 @@ import ConfirmarPagamentoModal from '../features/cartoes/ConfirmarPagamentoModal
 import useAcoesCartoes from '../features/cartoes/useAcoesCartoes';
 import useAcoesContas from '../features/contas/useAcoesContas';
 import useAcoesDoceria from '../features/doceria/useAcoesDoceria';
+import useAcoesPainel from '../features/painel/useAcoesPainel';
 import ModalCaixaDoceria from '../features/doceria/ModalCaixaDoceria';
 import useCarteira from '../features/investir/useCarteira';
 import useAcoesInvestimentos from '../features/investir/useAcoesInvestimentos';
@@ -86,6 +87,7 @@ export default function App() {
   const cartoes = useAcoesCartoes({ dados, setDados, confirmar, hoje, usuario, ocultarSaldos, setAba });
   const contas = useAcoesContas({ setDados });
   const doceria = useAcoesDoceria({ dados, setDados, valorInput, setValorInput });
+  const painel = useAcoesPainel({ setDados, usuario });
   const backup = useBackup({
     dados, ativos, ocultarSaldos, patrimonioPessoal: carteira.patrimonioPessoal, confirmar, restaurarEstado,
   });
@@ -209,7 +211,13 @@ export default function App() {
           )}
 
           {aba === 'painel' && (
-            <ComoEstouTab dados={dados} hojeISO={hoje} ocultarSaldos={ocultarSaldos} />
+            <ComoEstouTab
+              dados={dados}
+              hojeISO={hoje}
+              ocultarSaldos={ocultarSaldos}
+              onAbrirAba={setAba}
+              onSalvarRendaMensal={painel.salvarRendaMensal}
+            />
           )}
 
           {aba === 'cartoes' && (

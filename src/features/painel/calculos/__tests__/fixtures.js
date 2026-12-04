@@ -118,3 +118,32 @@ export const FIXTURES_GOLDEN = [
 ];
 
 export const CATEGORIAS = ['Mercado', 'Obra/Casa', 'Insumo Doceria', 'Casa/Fixos', 'Lazer', 'Pessoal', 'Outros'];
+
+/** Carga (C4): ~2.000 compras em 4 cartões ao longo de 24 meses (à vista e parceladas) + 200 movimentos da Doceria. */
+export const fixtureCarga = (semente) => {
+  const cartoes = [1, 2, 3, 4].map((id) => cartao({ id, apelido: `Cartão ${id}`, titular: id % 2 ? 'Márcio' : 'Joélia', diaFechamento: 3 + id * 5, diaVencimento: 10 + id * 3, limiteTotal: 50000, inicioCicloV2: '2025-01' }));
+  const categorias = ['Mercado', 'Obra/Casa', 'Insumo Doceria', 'Casa/Fixos', 'Lazer', 'Pessoal', 'Outros'];
+  const centros = ['Casa', 'Márcio', 'Joélia', 'JM Docinhos'];
+  const comprasCartao = Array.from({ length: 2000 }, (_, i) => {
+    const mes = `${2025 + Math.floor((i % 24) / 12)}-${String((i % 12) + 1).padStart(2, '0')}`;
+    const parcelada = i % 5 === 0;
+    return compra({
+      id: `${semente}-${i}`,
+      cartaoId: (i % 4) + 1,
+      descricao: `Compra ${i}`,
+      tipo: parcelada ? 'parcelada' : 'avista',
+      totalParcelas: parcelada ? 2 + (i % 10) : 1,
+      valorParcela: 10 + ((i * 37) % 900) + 0.99,
+      categoria: categorias[i % categorias.length],
+      centroCusto: centros[i % centros.length],
+      dataISO: `${mes}-${String((i % 27) + 1).padStart(2, '0')}`,
+      competenciaInicial: mes,
+    });
+  });
+  return {
+    ...FIXTURE_RICA,
+    cartoes,
+    comprasCartao,
+    movimentosDoceria: Array.from({ length: 200 }, (_, i) => ({ id: i, tipo: i % 3 ? 'saida' : 'entrada', desc: 'Mov', valor: 50 + i, dataISO: `2026-${String((i % 12) + 1).padStart(2, '0')}-05` })),
+  };
+};

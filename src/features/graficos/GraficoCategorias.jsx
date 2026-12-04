@@ -1,5 +1,6 @@
 // Gastos por categoria: barras horizontais ordenadas, uma cor só, rótulo direto (categoria + valor + %)
 // e um traço vertical claro no valor do mês anterior. Não calcula nada: recebe `categorias` do view-model.
+// Com menos de 2 meses de histórico (categorias.suficiente = false) o comparativo some: só o mês escolhido.
 import { Bar, BarChart, LabelList, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
 import { CORES_PAINEL, animacaoPermitida } from './cores';
 import TooltipTexto from './TooltipTexto';
@@ -16,7 +17,12 @@ function TracoMesAnterior({ x, y, width, height, payload }) {
 export default function GraficoCategorias({ categorias }) {
   const animar = animacaoPermitida();
   const itens = categorias.itens;
-  const rotuloDe = (indice) => (itens[indice] ? `${itens[indice].rotulo} · ${itens[indice].comparativoTexto}` : '');
+  const comparar = categorias.suficiente !== false;
+  const rotuloDe = (indice) => {
+    const item = itens[indice];
+    if (!item) return '';
+    return comparar ? `${item.rotulo} · ${item.comparativoTexto}` : item.rotulo;
+  };
   return (
     <ResponsiveContainer width="100%" height="100%" minWidth={0}>
       <BarChart data={itens} layout="vertical" margin={{ top: 14, right: 12, bottom: 0, left: 0 }} barGap={-ESPESSURA} barCategoryGap="45%">
@@ -31,7 +37,7 @@ export default function GraficoCategorias({ categorias }) {
             )}
           />
         </Bar>
-        <Bar dataKey="anterior" name="Mês anterior" barSize={ESPESSURA} shape={TracoMesAnterior} isAnimationActive={false} />
+        {comparar && <Bar dataKey="anterior" name="Mês anterior" barSize={ESPESSURA} shape={TracoMesAnterior} isAnimationActive={false} />}
       </BarChart>
     </ResponsiveContainer>
   );

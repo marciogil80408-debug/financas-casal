@@ -23,6 +23,7 @@ Linhas citadas são do código nesse commit. Todo o painel é calculado no apare
 | 13 | `extratoRendas` tipo `dividendo` | Radar (`useAcoesRadar.js:15`) | `data` | reais | "Investimentos" | pessoal | Não |
 | 14 | `rendaMensal` (config) | `normalizarDados.js:14` (padrão 14000) | — | reais/mês | — | casa | — |
 | 15 | `aporteMensalBase` (config) | `normalizarDados.js:21,244-247` | — | reais/mês | — | casa | — |
+| 16 | `rendasMensais` (config, **Etapa C**) | `useAcoesPainel.js` → `registrarRendaMensal` (`data/rendasMensais.js`), pelo modal "Informar renda real" | `mes` (AAAA-MM) | `valor` em **reais** por mês | — | casa; `atualizadoPor` = e-mail de quem informou | Não. Campo aditivo de `config/geral`; `rendaMensal` (14) continua como padrão |
 
 **Gasto fora do cartão (pessoal):** não existe hoje. `gastoCasaTotal` (`useAcoesCartoes.js:34-42`) é só
 cartão: itens da **fatura aberta** de cada cartão ativo sem a parte JM, mais o saldo legado de cartão
@@ -100,3 +101,30 @@ esse mês pode aparecer como o primeiro da Doceria.
   abrir o app levaria junto um `update` de `rendasMensais` vazio (inofensivo, mas é uma escrita a mais).
   Proposta para a Etapa C: só normalizar quando a chave existir; ausente continua ausente (leitores usam
   `?? []`).
+
+**Status (Etapa C): implementado como proposto.**
+
+- Validação em `data/rendasMensais.js` (`normalizarRendasMensais`): descarta item sem `mes` AAAA-MM ou com
+  `valor` inválido/negativo, arredonda o valor em centavos, mantém um item por mês (o último) e ordena por
+  mês. É idempotente e preserva campos extras de cada item.
+- `normalizarDadosBase` só chama a validação **quando a chave existe** (`hasOwnProperty`); ausente continua
+  ausente. Testado: `src/data/__tests__/rendasMensais.test.js`.
+- A ação grava pelo `setDados` existente. Testado no motor v3 (`src/data/v3/__tests__/rendasMensais.test.js`):
+  informar ou corrigir a renda gera **exatamente 1 `update` em `config/geral`** (`caminho: ['rendasMensais']`,
+  lista inteira) e 0 outras operações. O round-trip `montarDados` + `normalizarDados` preserva o campo
+  integralmente, e sem o campo gravado ele não é inventado.
+- Nenhum import novo de `firebase/*`, nenhuma subcoleção nova, nenhum `useEffect` que grave dados.
+
+## 7. Desempenho (Etapa C)
+
+- `montarViewModelPainel` é memorizado na aba (`useMemo` por `dados`, `mes`, `filtros`, `ocultarSaldos`,
+  `hojeISO` e `periodo`; `filtros` também memorizado). A faixa da Início memoriza `montarResumoInicio`.
+- `lancamentosDeGasto`, `comprasPorCartao`, `comprasRelevantesDoCartao` e `usoDeLimitePorCartao` são
+  memorizados pela referência de `dados` (estado imutável: dado novo = objeto novo).
+- `limiteBloqueadoCentavos` e `alertasDeVencimento` (`utils/fatura.js`, compartilhados com a tela Cartões,
+  **não alterados**) recebem do painel só as compras do cartão que ainda têm parcela na janela de faturas
+  ou depois dela. O resultado é idêntico (teste de equivalência em `features/painel/__tests__/etapaC.test.js`).
+- Carga com ~2.000 compras (`fixtureCarga`): `features/painel/__tests__/desempenho.carga.test.js`, medido
+  com `performance.now()`, melhor de 5 execuções com dados novos (sem cache). Roda sozinho, no fim da
+  suíte (projeto Vitest `carga`, `sequence.groupOrder: 1`), para não medir a disputa de CPU dos outros
+  arquivos. Isolado: 12–27 ms por execução.

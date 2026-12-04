@@ -39,11 +39,14 @@ export const lancamentosDeGasto = (dados) => {
   const cartaoPorId = new Map(cartoes.map((cartao) => [String(cartao.id), cartao]));
   const compras = lista(dados?.comprasCartao).filter((compra) => compra && typeof compra === 'object');
   const idsCompras = new Set(compras.map((compra) => compra.id));
+  // Cache do mês de vencimento por cartão → competência (sem montar chave de texto a cada parcela).
   const mesesVencimento = new Map();
   const vencimentoDe = (cartao, competencia) => {
-    const chave = `${cartao.id}|${competencia}`;
-    if (!mesesVencimento.has(chave)) mesesVencimento.set(chave, mesDeVencimento(cartao, competencia));
-    return mesesVencimento.get(chave);
+    let doCartao = mesesVencimento.get(cartao);
+    if (!doCartao) { doCartao = new Map(); mesesVencimento.set(cartao, doCartao); }
+    let mes = doCartao.get(competencia);
+    if (mes === undefined) { mes = mesDeVencimento(cartao, competencia); doCartao.set(competencia, mes); }
+    return mes;
   };
   const lancamentos = [];
   const ignorados = { cartaoInexistente: 0, duplicadosLegado: 0 };
@@ -57,8 +60,12 @@ export const lancamentosDeGasto = (dados) => {
     const centavos = toCentavos(compra.valorParcela);
     const centro = centroDe(compra, FONTES.compra);
     const categoria = categoriaDe(compra, FONTES.compra);
+    // competenciaInicial já validada (AAAA-MM): mesma conta de somarMeses, com um único parse por compra.
+    const indiceInicial = Number(compra.competenciaInicial.slice(0, 4)) * 12 + Number(compra.competenciaInicial.slice(5, 7)) - 1;
     for (let parcela = 1; parcela <= total; parcela += 1) {
-      const competencia = somarMeses(compra.competenciaInicial, parcela - 1);
+      const indice = indiceInicial + parcela - 1;
+      const numeroMes = (indice % 12) + 1;
+      const competencia = `${Math.floor(indice / 12)}-${numeroMes < 10 ? '0' : ''}${numeroMes}`;
       lancamentos.push({
         fonte: FONTES.compra,
         mes: vencimentoDe(cartao, competencia),

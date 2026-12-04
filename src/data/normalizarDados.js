@@ -2,6 +2,7 @@
 // Usado pelo sync v1 (legacy/sincronizacaoV1.js), restauração de backup e cofrinhos extras.
 import { arredondarBRL } from '../utils/simulacao';
 import { migrarDadosV2 } from '../utils/migracaoFaturas';
+import { normalizarRendasMensais } from './rendasMensais';
 
 export const INITIAL_CRIPTOS = [
   { id: 'solana', ticker: 'SOL', nome: 'Solana', quantidade: 0.03823, precoMedio: 466.13, totalInvestido: 17.82, precoAtual: 404.24, corretora: 'Banco Inter' },
@@ -420,6 +421,11 @@ export const normalizarDadosBase = (dados) => {
       : INITIAL_DATA.nubankDestino,
     mercadoPagoSaldo: saldoMercadoPago,
     cofrinhosExtras,
+    // Fase 3 (aditivo): só normaliza quando a chave existe; ausente continua ausente (sem criar [] nem
+    // disparar um update extra de config/geral na primeira gravação depois de abrir o app).
+    ...(dados && Object.prototype.hasOwnProperty.call(dados, 'rendasMensais')
+      ? { rendasMensais: normalizarRendasMensais(dados.rendasMensais) }
+      : {}),
   };
 };
 

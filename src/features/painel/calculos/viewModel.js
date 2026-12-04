@@ -1,18 +1,18 @@
 // View-model do painel "Como estou": tudo pronto para a tela, já formatado e mascarado.
 // Puro: sem React, Firebase ou Recharts. Os gráficos recebem isto e não calculam nada.
-import { formatarCentavos, fromCentavos } from '../../../utils/fatura';
+import { fromCentavos } from '../../../utils/fatura';
 import { hojeISO as hojeLocalISO, mesDe, nomeDoMes, somarMeses } from '../../../utils/datas';
-import { formatarPercentualBR } from '../../../utils/simulacao';
 import { obterTokens } from '../../../utils/bancos';
 import { gastosPorCategoria } from './categorias';
 import { fluxoDoMes } from './fluxo';
 import { indicadoresComoEstou } from './indicadores';
+import { criarFormatadores, montarKpis } from './kpis';
 import { usoDeLimitePorCartao } from './limites';
 import { projecaoParcelas } from './parcelas';
 import { qualidadeDosDados } from './qualidade';
 import { FILTROS_PADRAO, gastosPorMes } from './serieMensal';
 
-export const MASCARA_VALOR = 'R$ •••••';
+export { MASCARA_VALOR, criarFormatadores } from './kpis';
 /** Meses futuros (comprometido) mostrados depois do mês escolhido na evolução mensal. */
 export const MESES_FUTUROS_EVOLUCAO = 2;
 export const MESES_PROJECAO = 6;
@@ -21,31 +21,9 @@ const ROTULOS_MES = ['jan.', 'fev.', 'mar.', 'abr.', 'mai.', 'jun.', 'jul.', 'ag
 export const rotuloMesCurto = (mes) => ROTULOS_MES[Number(String(mes).slice(5, 7)) - 1] || mes;
 export const rotuloMesEixo = (mes) => `${rotuloMesCurto(mes).replace('.', '')}/${String(mes).slice(2, 4)}`;
 
-const TEXTO_SAUDE = {
-  verde: { texto: 'Tudo em dia', icone: 'ok' },
-  amarelo: { texto: 'Atenção', icone: 'atencao' },
-  vermelho: { texto: 'Crítico', icone: 'critico' },
-};
 const TEXTO_FAIXA = { ok: 'OK', atencao: 'Atenção', critico: 'Crítico' };
 const ROTULO_FILTRO_CENTRO = { todos: 'Tudo', pessoal: 'Pessoal', empresa: 'Empresa' };
-
-/** Formatadores do painel; com ocultarSaldos todo valor em reais vira R$ •••••. Percentual fica visível. */
-export const criarFormatadores = (ocultarSaldos) => {
-  const valor = (centavos) => (ocultarSaldos ? MASCARA_VALOR : formatarCentavos(centavos));
-  return {
-    valor,
-    /** Eixo e tooltip dos gráficos recebem reais (número), não centavos. Eixo compacto: R$ 850 / R$ 1,2 mil. */
-    eixo: (reais) => {
-      if (ocultarSaldos) return '•••';
-      const numero = Number(reais) || 0;
-      return Math.abs(numero) < 1000
-        ? `R$ ${Math.round(numero)}`
-        : `R$ ${(numero / 1000).toLocaleString('pt-BR', { minimumFractionDigits: 0, maximumFractionDigits: 1 })} mil`;
-    },
-    tooltip: (reais) => (ocultarSaldos ? MASCARA_VALOR : formatarCentavos(Math.round(Number(reais || 0) * 100))),
-    percentual: (numero, casas = 1) => (numero === null || numero === undefined || !Number.isFinite(numero) ? '—' : formatarPercentualBR(numero, casas)),
-  };
-};
+export const TEXTO_SEM_HISTORICO = 'Ainda não há meses suficientes para comparar';
 
 const textoVariacao = (variacao, mesAnterior) => {
   if (variacao === null) return 'novo';
@@ -71,56 +49,7 @@ export const montarViewModelPainel = (dados, opcoes = {}) => {
 
   // --- KPIs ---------------------------------------------------------------------------------------
   const ind = indicadoresComoEstou({ dados, mes, hojeISO });
-  const sobraNegativa = ind.sobraCentavos < 0;
-  const saudeGeral = ind.saude.geral ? TEXTO_SAUDE[ind.saude.geral] : null;
-  const { contagem } = ind.saude;
-  const kpis = {
-    taxaPoupanca: {
-      titulo: 'Taxa de poupança',
-      valor: fmt.percentual(ind.taxaPoupanca),
-      negativa: ind.taxaPoupanca !== null && ind.taxaPoupanca < 0,
-      rendaEstimada: ind.rendaEstimada,
-      rendaTexto: `Renda deste mês: ${fmt.valor(ind.rendaCentavos)}${ind.rendaEstimada ? ' (estimada)' : ''}`,
-      gastosTexto: `Gastos pessoais: ${fmt.valor(ind.gastosPessoaisCentavos)}`,
-      proLaboreTexto: ind.proLaboreRecebidoCentavos > 0 ? `Pró-labore recebido (não somado à renda): ${fmt.valor(ind.proLaboreRecebidoCentavos)}` : '',
-      ariaLabel: `Taxa de poupança de ${nomeMes}: ${fmt.percentual(ind.taxaPoupanca)}${ind.rendaEstimada ? ', com renda estimada' : ''}`,
-    },
-    sobra: {
-      titulo: 'Sobra para investir',
-      valor: sobraNegativa ? `Faltaram ${fmt.valor(-ind.sobraCentavos)}` : fmt.valor(ind.sobraCentavos),
-      negativa: sobraNegativa,
-      metaTexto: `Meta de aporte: ${fmt.valor(ind.metaAporteCentavos)}`,
-      aportadoTexto: `Já aportado: ${fmt.valor(ind.aportadoCentavos)}`,
-      aindaCabeTexto: `Ainda cabe aportar: ${fmt.valor(ind.aindaCabeCentavos)}`,
-      ariaLabel: `Sobra para investir em ${nomeMes}: ${sobraNegativa ? `faltaram ${fmt.valor(-ind.sobraCentavos)}` : fmt.valor(ind.sobraCentavos)}`,
-    },
-    reserva: {
-      titulo: 'Reserva pessoal',
-      percentual: ind.reserva.percentual,
-      percentualTexto: fmt.percentual(ind.reserva.percentual),
-      saldoTexto: `Saldo considerado: ${fmt.valor(ind.reserva.totalCentavos)}`,
-      faltamTexto: `Faltam ${fmt.valor(ind.reserva.faltamCentavos)}`,
-      metaTexto: `Meta de ${fmt.valor(ind.reserva.metaCentavos)}`,
-      ariaLabel: `Reserva pessoal: ${fmt.percentual(ind.reserva.percentual)} da meta`,
-    },
-    saude: {
-      titulo: 'Saúde das faturas',
-      nivel: ind.saude.geral,
-      texto: saudeGeral ? saudeGeral.texto : 'Nenhum cartão ativo',
-      icone: saudeGeral ? saudeGeral.icone : 'vazio',
-      contagemTexto: `${contagem.verde} em dia · ${contagem.amarelo} em atenção · ${contagem.vermelho} crítico${contagem.vermelho === 1 ? '' : 's'}`,
-      porCartao: ind.saude.porCartao.map((item) => ({
-        cartaoId: item.cartaoId,
-        nome: item.nome,
-        banco: item.banco,
-        nivel: item.nivel,
-        texto: TEXTO_SAUDE[item.nivel].texto,
-        icone: TEXTO_SAUDE[item.nivel].icone,
-        motivos: item.motivos.join(' · ') || 'Sem pendências',
-      })),
-      ariaLabel: saudeGeral ? `Saúde das faturas: ${saudeGeral.texto}. ${contagem.verde} em dia, ${contagem.amarelo} em atenção, ${contagem.vermelho} crítico${contagem.vermelho === 1 ? '' : 's'}` : 'Saúde das faturas: nenhum cartão ativo',
-    },
-  };
+  const kpis = montarKpis({ ind, fmt, nomeMes });
 
   // --- Evolução mensal ----------------------------------------------------------------------------
   const serie = gastosPorMes({
@@ -333,6 +262,12 @@ export const montarViewModelPainel = (dados, opcoes = {}) => {
     limites,
     parcelas,
     qualidade,
+    // Estados especiais (C3): textos fixos para histórico curto e ausência de cartão ativo.
+    estados: {
+      semHistoricoTexto: TEXTO_SEM_HISTORICO,
+      semCartaoTexto: 'Nenhum cartão ativo para calcular este bloco.',
+      cadastrarCartaoTexto: 'Cadastrar cartão',
+    },
     formatar: { eixo: fmt.eixo, tooltip: fmt.tooltip },
   };
 };
