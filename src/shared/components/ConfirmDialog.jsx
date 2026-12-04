@@ -1,9 +1,11 @@
-import { useEffect, useId, useRef } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import { AlertTriangle, HelpCircle } from 'lucide-react';
 
 /**
  * Diálogo de confirmação acessível (substitui o confirm nativo do navegador).
  * Foco inicial no botão seguro (Cancelar), Esc cancela, Tab fica preso no diálogo.
+ * Opcional (Fase 2): `opcoes` = [{ valor, texto, perigo }] troca o botão único de confirmar por vários
+ * (responde com o `valor` escolhido); `exigirTexto` = palavra que precisa ser digitada para liberar a confirmação.
  */
 export default function ConfirmDialog({
   titulo = 'Confirmar',
@@ -11,8 +13,13 @@ export default function ConfirmDialog({
   confirmarTexto = 'Confirmar',
   cancelarTexto = 'Cancelar',
   perigo = false,
+  opcoes = null,
+  exigirTexto = '',
   onResponder,
 }) {
+  const [digitado, setDigitado] = useState('');
+  const dialogoRef = useRef(null);
+  const textoConfere = !exigirTexto || digitado.trim() === exigirTexto;
   const idTitulo = useId();
   const idMensagem = useId();
   const cancelarRef = useRef(null);
@@ -34,7 +41,7 @@ export default function ConfirmDialog({
         return;
       }
       if (event.key === 'Tab') {
-        const botoes = [cancelarRef.current, confirmarRef.current].filter(Boolean);
+        const botoes = [...(dialogoRef.current?.querySelectorAll('button:not([disabled]), input') || [])];
         const indice = botoes.indexOf(document.activeElement);
         event.preventDefault();
         const proximo = event.shiftKey
@@ -59,6 +66,7 @@ export default function ConfirmDialog({
       onMouseDown={(event) => { if (event.target === event.currentTarget) onResponder(false); }}
     >
       <div
+        ref={dialogoRef}
         role="dialog"
         aria-modal="true"
         aria-labelledby={idTitulo}
@@ -72,7 +80,18 @@ export default function ConfirmDialog({
             <p id={idMensagem} className="mt-2 whitespace-pre-line text-sm text-slate-300">{mensagem}</p>
           </div>
         </div>
-        <div className="mt-6 flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
+        {exigirTexto && (
+          <label className="mt-4 block text-xs text-slate-300">
+            Digite <strong className="text-white">{exigirTexto}</strong> para confirmar
+            <input
+              value={digitado}
+              onChange={(event) => setDigitado(event.target.value)}
+              autoComplete="off"
+              className="mt-1.5 min-h-11 w-full rounded-xl border border-slate-600 bg-slate-950 px-3 text-sm text-white outline-none focus:border-rose-400"
+            />
+          </label>
+        )}
+        <div className="mt-6 flex flex-col-reverse gap-2 sm:flex-row sm:flex-wrap sm:justify-end">
           <button
             ref={cancelarRef}
             type="button"
@@ -81,9 +100,23 @@ export default function ConfirmDialog({
           >
             {cancelarTexto}
           </button>
+          {Array.isArray(opcoes) ? opcoes.map((opcao) => (
+            <button
+              key={String(opcao.valor)}
+              type="button"
+              disabled={!textoConfere}
+              onClick={() => onResponder(opcao.valor)}
+              className={`min-h-11 cursor-pointer rounded-xl px-4 text-sm font-bold transition disabled:cursor-not-allowed disabled:opacity-40 focus-visible:outline-2 focus-visible:outline-offset-2 ${opcao.perigo
+                ? 'bg-rose-600 text-white hover:bg-rose-500 focus-visible:outline-rose-300'
+                : 'bg-emerald-500 text-slate-950 hover:bg-emerald-400 focus-visible:outline-emerald-300'}`}
+            >
+              {opcao.texto}
+            </button>
+          )) : (
           <button
             ref={confirmarRef}
             type="button"
+            disabled={!textoConfere}
             onClick={() => onResponder(true)}
             className={`min-h-11 cursor-pointer rounded-xl px-4 text-sm font-bold transition focus-visible:outline-2 focus-visible:outline-offset-2 ${perigo
               ? 'bg-rose-600 text-white hover:bg-rose-500 focus-visible:outline-rose-300'
@@ -91,6 +124,7 @@ export default function ConfirmDialog({
           >
             {confirmarTexto}
           </button>
+          )}
         </div>
       </div>
     </div>

@@ -29,17 +29,23 @@ import ModalTokenBrapi from '../features/radar/ModalTokenBrapi';
 import useBackup from '../features/backup/useBackup';
 import ModalBackup from '../features/backup/ModalBackup';
 import InputRestaurarBackup from '../features/backup/InputRestaurarBackup';
+import { simulacaoPedidaNaUrl } from '../data/v3/flagsV3';
 const CartoesTab = lazy(() => import('../features/cartoes/CartoesTab'));
 const DoceriaTab = lazy(() => import('../features/doceria/DoceriaTab'));
 const InvestirTab = lazy(() => import('../features/investir/InvestirTab'));
 const RadarB3Tab = lazy(() => import('../features/radar/RadarB3Tab'));
+const PainelMigracao = lazy(() => import('../features/migracao/PainelMigracao'));
+const ModalSimulacaoMigracao = lazy(() => import('../features/migracao/ModalSimulacaoMigracao'));
 
 export default function App() {
   const { usuario, usuarioUid, usuarioAutorizado, authCarregando, entrando, erroAuth, entrarComGoogle, encerrarSessao } = useAuth();
   const {
     dados, setDados, ativos, setAtivos, hidratado, uidDadosCarregados, firebaseConectado,
     salvandoNuvem, avisoConflito, setAvisoConflito, restaurarEstado,
+    caminho, recarregarNecessario, podeIniciarMigracao, ehOwner,
   } = useDados();
+  // ?migracao=simular: relatório somente leitura (só abre para usuário autorizado, já dentro do app).
+  const [simulacaoAberta, setSimulacaoAberta] = useState(() => simulacaoPedidaNaUrl());
   const [aba, setAba] = useState('inicio');
   const [ocultarSaldos, setOcultarSaldos] = useState(true);
   const [aporteDoDia, setAporteDoDia] = useState(null);
@@ -83,6 +89,24 @@ export default function App() {
     dados, ativos, ocultarSaldos, patrimonioPessoal: carteira.patrimonioPessoal, confirmar, restaurarEstado,
   });
   const abaAtual = MENU_ITENS.find((m) => m.id === aba);
+  const mostrarPainelMigracao = podeIniciarMigracao || (caminho === 'v3' && ehOwner);
+
+  // Sair: escolhe entre só sair ou sair e apagar o cache/cópias deste aparelho (nada na nuvem é apagado).
+  const sair = async () => {
+    const escolha = await confirmar({
+      titulo: 'Sair da conta',
+      mensagem: 'Em aparelho emprestado ou compartilhado, apague os dados deste aparelho. Nada na nuvem é apagado.',
+      opcoes: [
+        { valor: 'sair', texto: 'Sair' },
+        { valor: 'apagar', texto: 'Sair e apagar os dados deste aparelho', perigo: true },
+      ],
+    });
+    if (escolha === 'sair') encerrarSessao();
+    if (escolha === 'apagar') {
+      const { sairEApagarDadosDoAparelho } = await import('../data/sairDoAparelho');
+      await sairEApagarDadosDoAparelho();
+    }
+  };
 
   if (authCarregando || (usuarioAutorizado && (uidDadosCarregados !== usuarioUid || !hidratado))) {
     return <TelaCarregando authCarregando={authCarregando} />;
@@ -122,7 +146,7 @@ export default function App() {
           salvandoNuvem={salvandoNuvem}
           firebaseConectado={firebaseConectado}
           setModalBackup={backup.setModalBackup}
-          encerrarSessao={encerrarSessao}
+          encerrarSessao={sair}
         />
 
         <TopoDesktop
@@ -136,8 +160,15 @@ export default function App() {
           setAba={setAba}
           ativosAnalisados={ativosAnalisados}
           abrirModalAporteGeral={aporte.abrirModalAporteGeral}
-          encerrarSessao={encerrarSessao}
+          encerrarSessao={sair}
         />
+
+        {recarregarNecessario && (
+          <div role="alert" className="mx-auto mt-4 flex w-[calc(100%-2.5rem)] max-w-7xl flex-wrap items-center justify-between gap-3 rounded-2xl border border-sky-400/50 bg-sky-400/15 p-4 text-sm font-semibold text-sky-100 lg:w-[calc(100%-4rem)]">
+            <span>O modelo de dados do casal mudou em outro aparelho. Recarregue o app para continuar salvando.</span>
+            <button type="button" onClick={() => window.location.reload()} className="min-h-11 cursor-pointer rounded-xl bg-sky-400 px-4 text-xs font-bold text-slate-950 hover:bg-sky-300">Recarregar</button>
+          </div>
+        )}
 
         {avisoConflito && (
           <div role="alert" className="mx-auto mt-4 flex w-[calc(100%-2.5rem)] max-w-7xl flex-wrap items-center justify-between gap-3 rounded-2xl border border-amber-400/50 bg-amber-400/15 p-4 text-sm font-semibold text-amber-100 lg:w-[calc(100%-4rem)]">
@@ -371,7 +402,25 @@ export default function App() {
           exportarBackupJSON={backup.exportarBackupJSON}
           copiarResumoWhatsApp={backup.copiarResumoWhatsApp}
           backupInputRef={backup.backupInputRef}
-        />
+        >
+          {mostrarPainelMigracao && (
+            <Suspense fallback={null}>
+              <PainelMigracao
+                caminho={caminho}
+                usuarioUid={usuarioUid}
+                email={(usuario?.email || '').toLowerCase()}
+                firebaseConectado={firebaseConectado}
+                salvandoNuvem={salvandoNuvem}
+                confirmar={confirmar}
+              />
+            </Suspense>
+          )}
+        </ModalBackup>
+      )}
+      {simulacaoAberta && (
+        <Suspense fallback={null}>
+          <ModalSimulacaoMigracao onFechar={() => setSimulacaoAberta(false)} />
+        </Suspense>
       )}
     </div>
   );

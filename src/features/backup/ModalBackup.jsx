@@ -1,6 +1,6 @@
 import { X } from 'lucide-react';
 
-export default function ModalBackup({ setModalBackup, erroBackup, setErroBackup, exportarBackupJSON, copiarResumoWhatsApp, backupInputRef }) {
+export default function ModalBackup({ setModalBackup, erroBackup, setErroBackup, exportarBackupJSON, copiarResumoWhatsApp, backupInputRef, children }) {
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4">
       <div className="w-full max-w-sm space-y-4 rounded-2xl border border-slate-700 bg-slate-900 p-6">
@@ -29,6 +29,7 @@ export default function ModalBackup({ setModalBackup, erroBackup, setErroBackup,
         >
           Restaurar Backup (.json)
         </button>
+        {children}
       </div>
     </div>
   );

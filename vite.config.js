@@ -14,7 +14,10 @@ export default defineConfig({
             { name: 'react', test: /node_modules[\\/](react|react-dom|scheduler)[\\/]/ },
             { name: 'firebase-app', test: /node_modules[\\/](@firebase[\\/](app|component|logger|util)|firebase[\\/]app)[\\/]/ },
             { name: 'firebase-auth', test: /node_modules[\\/](@firebase[\\/]auth|firebase[\\/]auth)[\\/]/ },
-            { name: 'firebase-firestore', test: /node_modules[\\/](@firebase[\\/](firestore|webchannel-wrapper)|firebase[\\/]firestore)[\\/]/ },
+            // Transporte de rede do Firestore em chunk próprio: com cache persistente + transações (Fase 2)
+            // o SDK passou de 500 kB num chunk só. Os dois continuam carregando juntos, no início.
+            { name: 'firebase-webchannel', test: /node_modules[\\/]@firebase[\\/]webchannel-wrapper[\\/]/ },
+            { name: 'firebase-firestore', test: /node_modules[\\/](@firebase[\\/]firestore|firebase[\\/]firestore)[\\/]/ },
             { name: 'charts', test: /node_modules[\\/](recharts|d3-[^\\/]+|victory-vendor|decimal\.js-light|internmap)[\\/]/ },
             { name: 'icons', test: /node_modules[\\/]lucide-react[\\/]/ },
           ],

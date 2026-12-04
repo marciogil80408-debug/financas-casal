@@ -1,25 +1,59 @@
+// Regras v3 do projeto financas-marcio-joelia (Fase 2, seção B7 da OS). Versionadas, NÃO publicadas.
+// Publicar só com OK explícito do Márcio (console do Firebase ou firebase deploy --only firestore:rules).
+// Notas e roteiro de testes: docs/REGRAS-FIRESTORE.md.
 rules_version = '2';
-
-// Regras do projeto financas-marcio-joelia (versionadas no repositório).
-// NÃO publicadas automaticamente: revisar e aplicar manualmente no console do Firebase
-// (ou com `firebase deploy --only firestore:rules`, quando o Márcio decidir).
 service cloud.firestore {
   match /databases/{database}/documents {
 
-    function casalAutorizado() {
-      return request.auth != null
-        && request.auth.token.email_verified == true
-        && request.auth.token.email in ['marciogil80408@gmail.com', 'joeliasoares16@gmail.com'];
+    function logado() { return request.auth != null && request.auth.token.email_verified == true; }
+    function emailsLegado() { return ['marciogil80408@gmail.com', 'joeliasoares16@gmail.com']; }
+    function doLegado() { return logado() && request.auth.token.email in emailsLegado(); }
+    function membroDoc(data) {
+      return logado() && (request.auth.uid in data.membros
+                          || request.auth.token.email in data.emailsMembros);
+    }
+    function donoDoc(data) { return logado() && data.membros.get(request.auth.uid, '') == 'owner'; }
+    function membro(hid) {
+      let path = /databases/$(database)/documents/households/$(hid);
+      return logado() && exists(path) && membroDoc(get(path).data);
+    }
+    function legadoAberto() {
+      let h = /databases/$(database)/documents/households/casa-marcio-joelia;
+      return !exists(h) || get(h).data.migracao.status != 'concluida';
     }
 
-    // financas_principais, backup_pre_v2 e demais documentos do casal.
+    match /users/{uid} {
+      allow read, write: if logado() && request.auth.uid == uid;
+    }
+
+    match /households/{hid} {
+      // Permite get em doc inexistente para o casal detectar status antes da migração (evita permission-denied)
+      allow get: if (resource == null && doLegado()) || (resource != null && membroDoc(resource.data));
+      allow list: if resource != null && membroDoc(resource.data);
+      allow create: if doLegado()
+                    && request.resource.data.membros[request.auth.uid] == 'owner';
+      allow update: if membroDoc(resource.data) && (
+          donoDoc(resource.data)
+          || request.resource.data.diff(resource.data).affectedKeys().hasOnly(['migracao', 'atualizadoEm'])
+          || (request.resource.data.diff(resource.data).affectedKeys().hasOnly(['membros'])
+              && request.resource.data.membros.diff(resource.data.membros).affectedKeys().hasOnly([request.auth.uid])
+              && request.resource.data.membros[request.auth.uid] == 'membro'
+              && request.auth.token.email in resource.data.emailsMembros)
+      );
+      allow delete: if false;
+
+      match /{subcolecao}/{docId} {
+        allow read, write: if membro(hid);
+      }
+    }
+
     match /casal/{docId} {
-      allow read, write: if casalAutorizado();
+      allow read: if doLegado();
+      allow create: if doLegado() && (docId.matches('^(backup_.*|congelado_pre_v3.*|rollback_.*)$') || legadoAberto());
+      allow update: if doLegado() && legadoAberto() && !docId.matches('^(backup_.*|congelado_pre_v3.*|rollback_.*)$');
+      allow delete: if false;
     }
 
-    // Qualquer outra coleção/documento: negado.
-    match /{document=**} {
-      allow read, write: if false;
-    }
+    match /{document=**} { allow read, write: if false; }
   }
 }
