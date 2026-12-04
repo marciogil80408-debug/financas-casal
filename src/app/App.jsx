@@ -82,7 +82,7 @@ export default function App() {
     modoOportunidadeExtrema: carteira.modoOportunidadeExtrema,
   });
   const { adicionarExtratoRenda } = investimentos;
-  const radar = useAcoesRadar({ setAtivos, adicionarExtratoRenda });
+  const radar = useAcoesRadar({ setAtivos, adicionarExtratoRenda, setDados, usuario, mes: hoje.slice(0, 7) });
   const aporte = useModalAporte({ ativos, setAtivos, setDados, valorInput, setValorInput, adicionarExtratoRenda });
   const cartoes = useAcoesCartoes({ dados, setDados, confirmar, hoje, usuario, ocultarSaldos, setAba });
   const contas = useAcoesContas({ setDados });
@@ -330,6 +330,7 @@ export default function App() {
                 modoOportunidadeExtrema,
                 ocultarSaldos,
                 aporteDisponivel: carteira.rebalanceamento.aporteMensal,
+                radarDoMes: { dados, ativos, classesAlocacao: carteira.rebalanceamento.classes, mes: hoje.slice(0, 7) },
               }}
               actions={{
                 onAbrirToken: () => { brapi.setTokenInput(brapi.brapiToken); brapi.setModalToken(true); },
@@ -340,6 +341,8 @@ export default function App() {
                 onSalvarAtivo: radar.salvarAtivoRadar,
                 onRegistrarProvento: radar.registrarProventoRadar,
                 onExecutarCompras: radar.executarComprasRadar,
+                onConfirmarRadar: radar.confirmarRadar,
+                onSalvarRadarConfig: radar.salvarConfigRadar,
                 calcularOrdemEquilibrada,
               }}
             />

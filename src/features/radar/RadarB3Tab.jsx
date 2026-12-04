@@ -1,7 +1,8 @@
-import { useMemo, useState } from 'react';
+import { useMemo, useRef, useState } from 'react';
 import { Edit3, ExternalLink, KeyRound, Plus, RefreshCw, Sparkles } from 'lucide-react';
 import { arredondarBRL, formatBRL, formatarPercentualBR } from '../../utils/simulacao';
 import { formatarInputBRL, mascaraMoedaDigitacao, parseInputBRL } from '../../utils/bancos';
+import RadarDoMes from './RadarDoMes';
 
 const FILTROS = [
   { id: 'todos', label: 'Todos os Ativos' },
@@ -31,6 +32,25 @@ export default function RadarB3Tab({ data = {}, actions = {} }) {
   const [mostrarNovo, setMostrarNovo] = useState(false);
   const [mostrarProvento, setMostrarProvento] = useState(false);
   const [provento, setProvento] = useState({ valor: '', origem: '', observacao: '' });
+  const ordemRef = useRef(null);
+  const radarDoMes = data.radarDoMes;
+
+  // "Levar para a Lista de Compras": pré-seleciona na Ordem Pronta do Dia (calcularOrdemEquilibrada, sem conta nova).
+  const levarParaLista = (tickers) => {
+    actions.onFiltrar?.('todos');
+    setSelecionados(new Set(tickers));
+    ordemRef.current?.scrollIntoView?.({ behavior: 'smooth', block: 'start' });
+  };
+  // "Definir teto": abre a edição de ativo que já existe; ticker fora da carteira abre o "Novo Ativo".
+  const definirTeto = (ticker) => {
+    const ativo = (radarDoMes?.ativos || []).find((item) => item.ticker === ticker);
+    if (ativo) {
+      setEditando({ ...ativo });
+      return;
+    }
+    setForm({ ...VAZIO, ticker });
+    setMostrarNovo(true);
+  };
 
   const ordenados = useMemo(
     () => [...ativos].sort((a, b) => (
@@ -96,6 +116,21 @@ export default function RadarB3Tab({ data = {}, actions = {} }) {
 
   return (
     <>
+      {radarDoMes && (
+        <div className="mb-4">
+          <RadarDoMes
+            dados={radarDoMes.dados}
+            ativos={radarDoMes.ativos}
+            classesAlocacao={radarDoMes.classesAlocacao}
+            mes={radarDoMes.mes}
+            ocultarSaldos={ocultar}
+            onConfirmar={actions.onConfirmarRadar}
+            onSalvarConfig={actions.onSalvarRadarConfig}
+            onLevarParaLista={levarParaLista}
+            onDefinirTeto={definirTeto}
+          />
+        </div>
+      )}
       <div className="rounded-2xl border border-slate-800 bg-slate-900/80 p-5">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
@@ -134,7 +169,7 @@ export default function RadarB3Tab({ data = {}, actions = {} }) {
         </form>
       )}
 
-      <section className="mt-4 rounded-2xl border border-amber-500/30 bg-amber-500/5 p-4">
+      <section ref={ordemRef} className="mt-4 scroll-mt-24 rounded-2xl border border-amber-500/30 bg-amber-500/5 p-4">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
             <h3 className="font-bold text-white">⚡ Ordem Pronta do Dia</h3>

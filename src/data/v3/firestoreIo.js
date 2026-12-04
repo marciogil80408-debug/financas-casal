@@ -46,7 +46,9 @@ const aplicarOperacao = (alvo, db, op, email) => {
     return;
   }
   if (op.tipo === 'set') {
-    alvo.set(ref, { ...op.dados, ...carimbo(email) });
+    // merge: doc compartilhado com o job (radar/): cria sem apagar campos que o job já gravou.
+    if (op.merge === true) alvo.set(ref, { ...op.dados, ...carimbo(email) }, { merge: true });
+    else alvo.set(ref, { ...op.dados, ...carimbo(email) });
     return;
   }
   const pares = op.campos.flatMap(({ caminho, valor }) => [new FieldPath(...caminho), valor === APAGAR ? deleteField() : valor]);

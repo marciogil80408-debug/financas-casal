@@ -1,5 +1,25 @@
-// Ações da aba Radar B3 (movidas de App.jsx sem mudar lógica).
-export default function useAcoesRadar({ setAtivos, adicionarExtratoRenda }) {
+// Ações da aba Radar B3 (movidas de App.jsx sem mudar lógica) + Radar do mês (Fase 4).
+import { confirmarRadarDoMes, salvarRadarConfig } from '../../data/radarMensal';
+
+export default function useAcoesRadar({ setAtivos, adicionarExtratoRenda, setDados, usuario, mes }) {
+  // Radar do mês: grava só confirmacao + status de radar/{mes} pelo setDados (diff v3 -> update/set merge).
+  const confirmarRadar = (tickers) => {
+    if (!setDados || !Array.isArray(tickers) || !tickers.length) return false;
+    const confirmadoPor = String(usuario?.email || '').toLowerCase();
+    const confirmadoEm = new Date().toISOString();
+    setDados((prev) => confirmarRadarDoMes(prev, { mes, tickers, confirmadoPor, confirmadoEm }));
+    return true;
+  };
+  // Ajustes do Radar: devolve '' quando salvou ou a mensagem de erro (nada é gravado).
+  const salvarConfigRadar = (parcial) => {
+    if (!setDados) return 'Não foi possível salvar agora.';
+    // Valida antes (o updater pode rodar depois, no caminho v1); dentro do updater um erro devolve o mesmo objeto.
+    const { erro } = salvarRadarConfig({}, parcial);
+    if (erro) return erro;
+    setDados((prev) => salvarRadarConfig(prev, parcial).dados);
+    return '';
+  };
+
   const salvarAtivoRadar = (ativo) => {
     const ticker = String(ativo?.ticker || '').trim().toUpperCase();
     const tipo = ['fiis', 'acoes', 'exterior'].includes(ativo?.tipo) ? ativo.tipo : 'fiis';
@@ -30,5 +50,5 @@ export default function useAcoesRadar({ setAtivos, adicionarExtratoRenda }) {
     return true;
   };
 
-  return { salvarAtivoRadar, registrarProventoRadar, executarComprasRadar };
+  return { salvarAtivoRadar, registrarProventoRadar, executarComprasRadar, confirmarRadar, salvarConfigRadar };
 }

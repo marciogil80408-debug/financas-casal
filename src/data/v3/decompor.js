@@ -73,7 +73,7 @@ export const decomporEstado = ({ dados, ativos }) => {
     return { ordem, docs };
   };
 
-  for (const { chave, colecao, tipo } of MAPEAMENTO) {
+  for (const { chave, colecao, tipo, campoId = 'id' } of MAPEAMENTO) {
     if (!(chave in fonte) || fonte[chave] === undefined) {
       colecoes[colecao] = { ordem: tipo === 'lista' ? [] : null, docs: {} };
       continue;
@@ -86,7 +86,7 @@ export const decomporEstado = ({ dados, ativos }) => {
         continue;
       }
       presentes.push(chave);
-      colecoes[colecao] = decomporLista(valor, colecao, (item) => item.id, 'id');
+      colecoes[colecao] = decomporLista(valor, colecao, (item) => item[campoId], campoId);
       continue;
     }
     if (!ehObjetoPlano(valor)) {

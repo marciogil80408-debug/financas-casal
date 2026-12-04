@@ -63,6 +63,36 @@ describe('fronteiras de import', () => {
     }
   });
 
+  // Fase 4: firebase-firestore está a 1,5 kB do limite — nenhum símbolo novo de firebase/* em src/.
+  it('símbolos importados de firebase/* em src/ são idênticos a docs/baseline-firebase-imports.json', () => {
+    const baseline = JSON.parse(readFileSync(fileURLToPath(new URL('../../docs/baseline-firebase-imports.json', import.meta.url)), 'utf8')).modulos;
+    const atuais = {};
+    for (const fonte of FONTES) {
+      const re = /import\s*\{([^}]*)\}\s*from\s*['"](firebase\/[\w-]+)['"]/g;
+      for (let m = re.exec(fonte.codigo); m; m = re.exec(fonte.codigo)) {
+        const simbolos = m[1].split(',').map((s) => s.trim().split(/\s+as\s+/)[0]).filter(Boolean);
+        ((atuais[m[2]] ||= {})[fonte.rel] ||= []).push(...simbolos);
+      }
+    }
+    const ordenar = (mapa) => Object.fromEntries(Object.keys(mapa).sort().map((modulo) => [modulo, Object.fromEntries(
+      Object.keys(mapa[modulo]).sort().map((arquivo) => [arquivo, [...new Set(mapa[modulo][arquivo])].sort()])
+    )]));
+    expect(ordenar(atuais)).toEqual(ordenar(baseline));
+  });
+
+  it('src/ não importa nada de scripts/ nem firebase-admin', () => {
+    expect(FONTES.filter((f) => /(?:from\s*|import\s*\(\s*|import\s+)['"](?:\.\.\/)+scripts\//.test(f.codigo)).map((f) => f.rel)).toEqual([]);
+    expect(FONTES.filter((f) => importa(f.codigo, 'firebase-admin')).map((f) => f.rel)).toEqual([]);
+  });
+
+  it('o motor do radar é puro: sem React, Firebase nem Recharts', () => {
+    const motor = FONTES.filter((f) => f.rel.startsWith('features/radar/motor/'));
+    expect(motor.length).toBeGreaterThanOrEqual(4);
+    for (const arquivo of motor) {
+      expect(importa(arquivo.codigo, '(?:react|recharts|firebase|@firebase)'), arquivo.rel).toBe(false);
+    }
+  });
+
   it('a aba "Como estou" é carregada com React.lazy no App', () => {
     const app = FONTES.find((f) => f.rel === 'app/App.jsx').codigo;
     expect(app).toMatch(/const ComoEstouTab = lazy\(\(\) => import\('\.\.\/features\/painel\/ComoEstouTab'\)\)/);

@@ -1,0 +1,78 @@
+{
+  "geradoEm": "pre-fase-4 (0be5be2)",
+  "modulos": {
+    "firebase/app": {
+      "data/firebase.js": [
+        "initializeApp"
+      ],
+      "data/firebaseFabrica.js": [
+        "getApp",
+        "getApps",
+        "initializeApp"
+      ]
+    },
+    "firebase/auth": {
+      "app/providers/AuthProvider.jsx": [
+        "getRedirectResult",
+        "onAuthStateChanged",
+        "signInWithPopup",
+        "signInWithRedirect",
+        "signOut"
+      ],
+      "data/firebase.js": [
+        "GoogleAuthProvider",
+        "getAuth"
+      ],
+      "data/firebaseFabrica.js": [
+        "getAuth"
+      ],
+      "data/sairDoAparelho.js": [
+        "signOut"
+      ],
+      "features/doceria/useFabricaJM.js": [
+        "onAuthStateChanged",
+        "signInWithEmailAndPassword",
+        "signOut"
+      ]
+    },
+    "firebase/firestore": {
+      "data/firebase.js": [
+        "initializeFirestore",
+        "persistentLocalCache",
+        "persistentMultipleTabManager"
+      ],
+      "data/firebaseFabrica.js": [
+        "getFirestore"
+      ],
+      "data/legacy/sincronizacaoV1.js": [
+        "doc",
+        "onSnapshot",
+        "runTransaction"
+      ],
+      "data/sairDoAparelho.js": [
+        "clearIndexedDbPersistence",
+        "terminate"
+      ],
+      "data/v3/firestoreIo.js": [
+        "FieldPath",
+        "collection",
+        "deleteField",
+        "doc",
+        "getDocFromServer",
+        "getDocsFromServer",
+        "onSnapshot",
+        "runTransaction",
+        "serverTimestamp",
+        "setDoc",
+        "writeBatch"
+      ],
+      "data/v3/useStatusMigracao.js": [
+        "onSnapshot"
+      ],
+      "features/doceria/useFabricaJM.js": [
+        "collection",
+        "onSnapshot"
+      ]
+    }
+  }
+}

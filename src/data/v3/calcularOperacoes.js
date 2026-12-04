@@ -1,13 +1,23 @@
 // Diferença entre dois estados da UI ({ dados, ativos }) em operações de documento do v3. Pura.
 //   item novo         -> set do doc (com _pos entre os vizinhos)
 //   item alterado     -> update só dos campos que mudaram (caminho completo, ex.: metasAlocacao.fiis)
-//   item removido     -> delete do doc
+//   item removido     -> delete do doc (exceto coleções semDelete, como radar/)
+//   radar/ (Fase 4)   -> só os campos do app (mes/status/confirmacao); doc novo = set com merge: true
 //   reordenação       -> update de _pos
 //   sem diferença     -> nenhuma operação
 // `antes = null` gera só sets (é o plano da migração).
 import { decomporEstado, dadosGeral } from './decompor';
 import { calcularPosicoes } from './posicoes';
-import { CAMPO_POS, COLECAO_CONFIG, COLECOES_V3, ID_GERAL, LIMITE_LOTE, ehObjetoPlano, iguais } from './esquema';
+import {
+  CAMPO_POS,
+  COLECAO_CONFIG,
+  COLECOES_V3,
+  ID_GERAL,
+  LIMITE_LOTE,
+  MAPEAMENTO_POR_COLECAO,
+  ehObjetoPlano,
+  iguais,
+} from './esquema';
 
 /** Valor especial de `campos[].valor`: remover o campo (vira deleteField() na gravação). */
 export const APAGAR = Symbol('apagar');
@@ -81,26 +91,35 @@ export const calcularOperacoes = (antes, depois, posicoes = {}) => {
   for (const colecao of COLECOES_V3) {
     const { ordem, docs } = novo.colecoes[colecao];
     const docsVelhos = velho ? velho.colecoes[colecao].docs : {};
+    const regra = MAPEAMENTO_POR_COLECAO[colecao] || {};
     const ehLista = Array.isArray(ordem);
+    const usaPos = ehLista && regra.semPos !== true;
     const ids = ehLista ? ordem : Object.keys(docs).sort();
     let pos = null;
-    if (ehLista) {
+    if (usaPos) {
       const atuais = Object.fromEntries(Object.entries(posicoes[colecao] || {}).filter(([id]) => id in docsVelhos));
       pos = calcularPosicoes(ordem, atuais);
       posicoesNovas[colecao] = pos;
     }
+    // Coleção compartilhada com o job (radar/): o app só escreve os próprios campos.
+    const soCamposDoApp = (dadosDoc) => (Array.isArray(regra.camposApp)
+      ? Object.fromEntries(Object.entries(dadosDoc || {}).filter(([campo]) => regra.camposApp.includes(campo)))
+      : dadosDoc);
 
-    for (const id of Object.keys(docsVelhos).sort()) {
-      if (!(id in docs)) ops.push({ tipo: 'delete', colecao, id });
+    if (regra.semDelete !== true) {
+      for (const id of Object.keys(docsVelhos).sort()) {
+        if (!(id in docs)) ops.push({ tipo: 'delete', colecao, id });
+      }
     }
     for (const id of ids) {
-      const dadosNovos = docs[id];
+      const dadosNovos = soCamposDoApp(docs[id]);
       if (!(id in docsVelhos)) {
-        ops.push({ tipo: 'set', colecao, id, dados: semIndefinidos(ehLista ? { ...dadosNovos, [CAMPO_POS]: pos[id] } : dadosNovos) });
+        const dados = semIndefinidos(usaPos ? { ...dadosNovos, [CAMPO_POS]: pos[id] } : dadosNovos);
+        ops.push(regra.criarComMerge === true ? { tipo: 'set', colecao, id, dados, merge: true } : { tipo: 'set', colecao, id, dados });
         continue;
       }
-      const campos = diferencaDeCampos(docsVelhos[id], dadosNovos);
-      if (ehLista && posicoes[colecao]?.[id] !== pos[id]) campos.push({ caminho: [CAMPO_POS], valor: pos[id] });
+      const campos = diferencaDeCampos(soCamposDoApp(docsVelhos[id]), dadosNovos);
+      if (usaPos && posicoes[colecao]?.[id] !== pos[id]) campos.push({ caminho: [CAMPO_POS], valor: pos[id] });
       if (campos.length) ops.push({ tipo: 'update', colecao, id, campos });
     }
   }

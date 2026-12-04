@@ -23,18 +23,22 @@ export const montarCru = ({ geral, colecoes = {} }) => {
   const presentes = Array.isArray(geral?.[CAMPO_PRESENTES]) ? geral[CAMPO_PRESENTES] : [];
   const posicoes = {};
 
-  const listar = (colecao) => {
+  const listar = (colecao, semPos = false) => {
     const docs = Array.isArray(colecoes[colecao]) ? colecoes[colecao] : [];
+    if (semPos) {
+      // Ordem pelo id do doc (ex.: radar/AAAA-MM); sem _pos e sem entrada em `posicoes`.
+      return [...docs].sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0)).map(({ data }) => semMetadados(data));
+    }
     const ordenados = ordenarPorPos(docs.map(({ id, data }) => ({ id, data, pos: Number(data?.[CAMPO_POS]) || 0 })));
     posicoes[colecao] = Object.fromEntries(ordenados.map(({ id, pos }) => [id, pos]));
     return ordenados.map(({ data }) => semMetadados(data));
   };
 
-  for (const { chave, colecao, tipo } of MAPEAMENTO) {
+  for (const { chave, colecao, tipo, semPos } of MAPEAMENTO) {
     const docs = Array.isArray(colecoes[colecao]) ? colecoes[colecao] : [];
     if (!presentes.includes(chave) && docs.length === 0) continue;
     if (tipo === 'lista') {
-      dados[chave] = listar(colecao);
+      dados[chave] = listar(colecao, semPos === true);
       continue;
     }
     dados[chave] = Object.fromEntries(docs

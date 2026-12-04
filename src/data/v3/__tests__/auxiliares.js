@@ -68,6 +68,16 @@ const definirCaminho = (alvo, caminho, valor) => {
   else atual[ultimo] = clonar(valor);
 };
 
+/** set(..., { merge: true }): mapas são mesclados campo a campo; o resto é substituído. */
+const mesclar = (atual, novo) => {
+  const saida = clonar(atual);
+  for (const [chave, valor] of Object.entries(novo)) {
+    const ehMapa = (v) => v && typeof v === 'object' && !Array.isArray(v);
+    saida[chave] = ehMapa(valor) && ehMapa(saida[chave]) ? mesclar(saida[chave], valor) : clonar(valor);
+  }
+  return saida;
+};
+
 /** Banco em memória: { 'colecao/id': dados }. Mesma semântica de set/update/delete do Firestore. */
 export const criarBancoMemoria = () => {
   const docs = new Map();
@@ -77,6 +87,7 @@ export const criarBancoMemoria = () => {
       for (const op of ops) {
         const chave = `${op.colecao}/${op.id}`;
         if (op.tipo === 'delete') docs.delete(chave);
+        else if (op.tipo === 'set' && op.merge === true) docs.set(chave, mesclar(docs.get(chave) || {}, op.dados));
         else if (op.tipo === 'set') docs.set(chave, clonar(op.dados));
         else {
           if (!docs.has(chave)) throw new Error(`not-found: ${chave}`);

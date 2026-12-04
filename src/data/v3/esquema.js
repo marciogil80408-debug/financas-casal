@@ -1,5 +1,6 @@
 // Modelo de dados v3 (households/{hid}/...) e mapeamento 1:1 a partir do v2 (tabela B3 da Fase 2).
 // Puro: sem Firebase. Usado por planejarMigracao, calcularOperacoes e montarDados.
+import { CAMPOS_RADAR_APP } from '../radarMensal';
 
 /** Id fixo e determinístico da casa (o mesmo nos dois celulares). */
 export const HID = 'casa-marcio-joelia';
@@ -33,7 +34,21 @@ export const MAPEAMENTO = [
   { chave: 'cofrinhosExtras', colecao: 'cofrinhos', tipo: 'lista' },
   { chave: 'criptos', colecao: 'criptos', tipo: 'lista' },
   { chave: 'contas', colecao: 'contas', tipo: 'mapa' },
+  // Fase 4: radar/{AAAA-MM}. Doc compartilhado com o job (Admin SDK): o app só grava CAMPOS_RADAR_APP,
+  // cria com set(merge) e nunca apaga; id = item.mes; ordem pelo id (sem _pos).
+  {
+    chave: 'radarMensal',
+    colecao: 'radar',
+    tipo: 'lista',
+    campoId: 'mes',
+    semPos: true,
+    camposApp: CAMPOS_RADAR_APP,
+    criarComMerge: true,
+    semDelete: true,
+  },
 ];
+/** Linha do mapeamento por coleção (para as regras especiais de gravação). */
+export const MAPEAMENTO_POR_COLECAO = Object.fromEntries(MAPEAMENTO.map((item) => [item.colecao, item]));
 /** O estado `ativos` (array separado na UI) vira ativos/{ticker}. */
 export const COLECAO_ATIVOS = 'ativos';
 export const CHAVES_MAPEADAS = MAPEAMENTO.map((item) => item.chave);

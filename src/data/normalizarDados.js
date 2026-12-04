@@ -3,6 +3,7 @@
 import { arredondarBRL } from '../utils/simulacao';
 import { migrarDadosV2 } from '../utils/migracaoFaturas';
 import { normalizarRendasMensais } from './rendasMensais';
+import { normalizarRadarConfig, normalizarRadarMensal } from './radarMensal';
 
 export const INITIAL_CRIPTOS = [
   { id: 'solana', ticker: 'SOL', nome: 'Solana', quantidade: 0.03823, precoMedio: 466.13, totalInvestido: 17.82, precoAtual: 404.24, corretora: 'Banco Inter' },
@@ -425,6 +426,13 @@ export const normalizarDadosBase = (dados) => {
     // disparar um update extra de config/geral na primeira gravação depois de abrir o app).
     ...(dados && Object.prototype.hasOwnProperty.call(dados, 'rendasMensais')
       ? { rendasMensais: normalizarRendasMensais(dados.rendasMensais) }
+      : {}),
+    // Fase 4 (aditivo, mesmo padrão): radar mensal e configuração do radar só quando presentes.
+    ...(dados && Object.prototype.hasOwnProperty.call(dados, 'radarMensal')
+      ? { radarMensal: normalizarRadarMensal(dados.radarMensal) }
+      : {}),
+    ...(dados && Object.prototype.hasOwnProperty.call(dados, 'radarConfig')
+      ? { radarConfig: normalizarRadarConfig(dados.radarConfig) }
       : {}),
   };
 };
