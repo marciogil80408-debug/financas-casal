@@ -7,13 +7,16 @@ import { garantirMembro } from '../../data/v3/firestoreIo';
 import { podeIniciarMigracao } from '../../data/v3/flagsV3';
 import useStatusMigracao from '../../data/v3/useStatusMigracao';
 import { useSincronizacaoV3 } from '../../data/v3/useSincronizacaoV3';
+import { caminhoPeloStatus, mostrarIniciarMigracao, precisaRecarregar } from './caminhoDados';
 import { DadosContext } from './dadosContext';
 import useAuth from './useAuth';
+
+const semEfeito = () => {};
 
 /**
  * Dados do casal. O caminho é escolhido UMA vez por usuário, pelo status da migração no household
  * (não pela flag): 'concluida' -> v3 (granular); qualquer outro -> v1 (documento único, intacto).
- * Se o status mudar depois (outro aparelho migrou ou reverteu), pede para recarregar em vez de trocar no meio.
+ * Se o status mudar depois (outro aparelho migrou ou reverteu), pede para recarregar e para de gravar.
  */
 export default function DadosProvider({ children }) {
   const { usuario, usuarioAutorizado, usuarioUid } = useAuth();
@@ -23,11 +26,14 @@ export default function DadosProvider({ children }) {
 
   // Fixa o caminho na primeira decisão para este uid (ajuste no render, sem efeito).
   if (statusMigracao.decidido && escolha.uid !== usuarioUid) {
-    setEscolha({ uid: usuarioUid, caminho: statusMigracao.status === 'concluida' ? 'v3' : 'v1' });
+    setEscolha({ uid: usuarioUid, caminho: caminhoPeloStatus(statusMigracao.status) });
   }
   const caminho = usuarioAutorizado && escolha.uid === usuarioUid ? escolha.caminho : null;
+  const statusAtual = statusMigracao.status;
+  const recarregarNecessario = precisaRecarregar(caminho, statusAtual, statusMigracao.decidido);
 
-  const v1 = useSincronizacaoV1({ usuarioAutorizado: usuarioAutorizado && caminho === 'v1', usuarioUid });
+  // Com recarga pendente o v1 desliga (sem listener e sem gravação no legado, que as regras já fecharam).
+  const v1 = useSincronizacaoV1({ usuarioAutorizado: usuarioAutorizado && caminho === 'v1' && !recarregarNecessario, usuarioUid });
   const v3 = useSincronizacaoV3({ ativo: usuarioAutorizado && caminho === 'v3', usuarioUid, email });
   const { hidratado: hidratadoV1, setDados: setDadosV1 } = v1;
   const cdiProcessadoRef = useRef(false);
@@ -48,20 +54,19 @@ export default function DadosProvider({ children }) {
   }, [caminho, usuarioUid, email, household]);
 
   const base = caminho === 'v3' ? v3 : caminho === 'v1' ? v1 : { ...v1, hidratado: false, uidDadosCarregados: null };
-  const statusAtual = statusMigracao.status;
-  const recarregarNecessario = Boolean(caminho && statusMigracao.decidido && (
-    (caminho === 'v1' && statusAtual === 'concluida') || (caminho === 'v3' && statusAtual !== 'concluida')
-  ));
-  const ehOwner = Boolean(usuarioUid && household?.membros?.[usuarioUid] === 'owner');
+  const bloqueado = recarregarNecessario
+    ? { setDados: semEfeito, setAtivos: semEfeito, restaurarEstado: () => false }
+    : {};
 
   const valor = {
     ...base,
+    ...bloqueado,
     caminho,
     statusMigracao: statusAtual,
     household,
     recarregarNecessario,
-    podeIniciarMigracao: caminho === 'v1' && podeIniciarMigracao(),
-    ehOwner,
+    podeIniciarMigracao: mostrarIniciarMigracao(caminho, podeIniciarMigracao()),
+    ehOwner: Boolean(usuarioUid && household?.membros?.[usuarioUid] === 'owner'),
   };
   return <DadosContext.Provider value={valor}>{children}</DadosContext.Provider>;
 }

@@ -1,4 +1,4 @@
-// "Sair e apagar os dados deste aparelho": encerra a sessão, apaga o cache offline do Firestore
+// "Sair e apagar os dados deste aparelho": encerra as sessões (casal e Fábrica JM), apaga o cache offline do Firestore
 // (IndexedDB) e as cópias do casal no localStorage. NÃO toca em nada na nuvem.
 import { signOut } from 'firebase/auth';
 import { clearIndexedDbPersistence, terminate } from 'firebase/firestore';
@@ -20,6 +20,13 @@ export async function sairEApagarDadosDoAparelho() {
     await signOut(auth);
   } catch (erro) {
     console.error('Não foi possível encerrar a sessão.', erro);
+  }
+  try {
+    // Sessão da Fábrica JM (e-mail e senha) também sai deste aparelho.
+    const { authFabrica } = await import('./firebaseFabrica');
+    await signOut(authFabrica);
+  } catch (erro) {
+    console.error('Não foi possível encerrar a sessão da Fábrica JM.', erro);
   }
   try {
     await terminate(db);

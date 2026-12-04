@@ -1,7 +1,7 @@
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import { ArrowRightLeft, Plus, Trash2, Wallet } from 'lucide-react';
-import { collection, onSnapshot } from 'firebase/firestore';
-import { dbFabrica } from '../../data/firebaseFabrica';
+import useFabricaJM from './useFabricaJM';
+import CartaoFabricaJM from './CartaoFabricaJM';
 import { arredondarBRL, formatBRL, formatarPercentualBR } from '../../utils/simulacao';
 import { ESTILOS_BANCO } from '../../utils/bancos';
 import { competenciaEmFoco, itensJMPendentes } from '../../utils/fatura';
@@ -44,52 +44,11 @@ export default function DoceriaTab({
     picpayDiaADiaDoceria: '',
     mercadoPagoDoceria: '',
   });
-  const [fabrica, setFabrica] = useState({ transacoes: [], devedores: [], contasPagar: [] });
-  const [fabricaStatus, setFabricaStatus] = useState('conectando');
-  const [fabricaErro, setFabricaErro] = useState('');
+  // Fábrica JM: só lê depois do login por e-mail e senha (sem leitura anônima).
+  const fabricaJM = useFabricaJM();
+  const { fabrica } = fabricaJM;
   const [ocultarCartoesFabrica, setOcultarCartoesFabrica] = useState(true);
   const [percentualDivisao, setPercentualDivisao] = useState('50');
-
-  useEffect(() => {
-    const carregadas = new Set();
-    const erros = new Set();
-    let ativo = true;
-    const leituras = [
-      ['transacoes', 'transacoes'],
-      ['devedores', 'devedores'],
-      ['contasPagar', 'contas_pagar'],
-    ].map(([chave, colecao]) => {
-      try {
-        return onSnapshot(
-      collection(dbFabrica, colecao),
-      (snapshot) => {
-        if (!ativo) return;
-        setFabrica((anterior) => ({ ...anterior, [chave]: snapshot.docs.map((item) => ({ id: item.id, ...item.data() })) }));
-        carregadas.add(chave);
-        if (carregadas.size === 3 && erros.size === 0) {
-          setFabricaStatus('conectada');
-          setFabricaErro('');
-        }
-      },
-      (error) => {
-        if (!ativo) return;
-        console.warn(`Não foi possível ler a coleção ${colecao} da Fábrica JM.`, error);
-        erros.add(chave); setFabricaStatus('erro');
-        setFabricaErro('Leitura da Fábrica JM indisponível no momento.');
-      }
-        );
-      } catch (error) {
-        console.warn(`Não foi possível assinar a coleção ${colecao} da Fábrica JM.`, error);
-        erros.add(chave); setFabricaStatus('erro');
-        setFabricaErro('Leitura da Fábrica JM indisponível no momento.');
-        return null;
-      }
-    }).filter(Boolean);
-    return () => {
-      ativo = false;
-      leituras.forEach((desinscrever) => desinscrever());
-    };
-  }, []);
   const movimentos = Array.isArray(dados.movimentosDoceria) ? dados.movimentosDoceria : [];
   const movimentosDoMes = movimentos.filter(
     (movimento) => movimento.dataISO?.startsWith(`${mesSelecionado}-`)
@@ -259,11 +218,7 @@ export default function DoceriaTab({
 
   return (
     <div className="grid w-full grid-cols-1 gap-6 lg:grid-cols-2">
-      <div className="flex items-center justify-end gap-2 text-[11px] lg:col-span-2">
-        <span className={`rounded-full border px-2.5 py-1 ${fabricaStatus === 'conectada' ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-300' : fabricaStatus === 'erro' ? 'border-amber-500/30 bg-amber-500/10 text-amber-300' : 'border-slate-700 bg-slate-900 text-slate-400'}`}>
-          {fabricaStatus === 'conectada' ? 'Fábrica JM Conectada' : fabricaStatus === 'erro' ? fabricaErro : 'Conectando à Fábrica JM…'}
-        </span>
-      </div>
+      <CartaoFabricaJM {...fabricaJM} />
       <section className="space-y-4 lg:col-span-2 rounded-2xl border border-emerald-500/20 bg-slate-900/80 p-5 sm:p-6">
         <div>
           <h3 className="text-base font-bold text-white">Caixa de Giro / Contas a Pagar (2 Cofrinhos da Doceria)</h3>

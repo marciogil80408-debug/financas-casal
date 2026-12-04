@@ -165,7 +165,7 @@ export default function App() {
 
         {recarregarNecessario && (
           <div role="alert" className="mx-auto mt-4 flex w-[calc(100%-2.5rem)] max-w-7xl flex-wrap items-center justify-between gap-3 rounded-2xl border border-sky-400/50 bg-sky-400/15 p-4 text-sm font-semibold text-sky-100 lg:w-[calc(100%-4rem)]">
-            <span>O modelo de dados do casal mudou em outro aparelho. Recarregue o app para continuar salvando.</span>
+            <span>Dados atualizados — toque para recarregar. Até recarregar, nenhuma alteração é salva.</span>
             <button type="button" onClick={() => window.location.reload()} className="min-h-11 cursor-pointer rounded-xl bg-sky-400 px-4 text-xs font-bold text-slate-950 hover:bg-sky-300">Recarregar</button>
           </div>
         )}

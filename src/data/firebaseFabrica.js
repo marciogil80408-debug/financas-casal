@@ -1,4 +1,7 @@
-﻿import { initializeApp, getApps, getApp } from "firebase/app";
+// App secundário do projeto jm-doceria (Fábrica JM). Somente leitura a partir deste app.
+// authFabrica tem sessão própria (e-mail e senha da conta do app JM Doceria), independente do Google do app principal.
+import { initializeApp, getApps, getApp } from "firebase/app";
+import { getAuth } from "firebase/auth";
 import { getFirestore } from "firebase/firestore";
 
 const firebaseConfig = {
@@ -15,3 +18,4 @@ const fabricaApp = getApps().some((a) => a.name === "fabricaJM")
   : initializeApp(firebaseConfig, "fabricaJM");
 
 export const dbFabrica = getFirestore(fabricaApp);
+export const authFabrica = getAuth(fabricaApp);
