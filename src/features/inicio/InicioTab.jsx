@@ -5,11 +5,11 @@ import { ESTILOS_BANCO, LISTA_BANCOS } from '../../utils/bancos';
 import { hojeISO as hojeLocalISO } from '../../utils/datas';
 import { FLAGS } from '../../config/flags';
 import useConfirm from '../../shared/hooks/useConfirm';
+import { fromCentavos } from '../../utils/fatura';
 import AlertasVencimento from '../cartoes/AlertasVencimento';
+import { META_RESERVA_PESSOAL, progressoReserva } from '../painel/calculos/reserva';
 
 const META_CASA = 8000;
-const META_RESERVA_PESSOAL = 20000;
-const META_NUBANK = 5000;
 const nomeCofrinho = (id) => ({ picpayMarcio121: 'PicPay Márcio 121%', picpayJoelia110: 'Cofrinho 110% CDI', nubankMarcio: 'Nubank Márcio', nubankJoelia: 'Nubank Joélia', mercadoPago: 'Mercado Pago' }[id] || id);
 const BANCO_POR_CONTA = {
   picpayMarcio121: 'PicPay',
@@ -77,8 +77,10 @@ export default function InicioTab({
 
   const mostrarSaldo = (valor) => (ocultarSaldos ? 'R$ •••••' : formatBRL(valor));
   const percentualCasa = Math.max(0, (Number(gastoCasaTotal) || 0) / metaCasa * 100);
-  const totalReserva = saldos.picpayMarcio121 + saldos.nubankMarcio + saldos.nubankJoelia;
-  const percentualReserva = Math.min(100, totalReserva / META_RESERVA_PESSOAL * 100);
+  // Reserva pessoal extraída para painel/calculos/reserva.js (mesma conta, usada também no painel).
+  const reserva = progressoReserva({ dados });
+  const totalReserva = fromCentavos(reserva.totalCentavos);
+  const percentualReserva = reserva.percentual;
   const regra121Cumprida = contas.picpayMarcio121?.regra121CumpridaMes === true && contas.picpayMarcio121?.regra121Mes === mesAtualISO();
   const totalComprasPicPay = (dados.cartoes || []).filter((c) => c.modelo === 'PicPay' && c.ativo !== false).reduce((total, cartao) => {
     const limite = Number(cartao.picpayContagemZeradaAte) || 0;
@@ -335,10 +337,10 @@ export default function InicioTab({
           <p className="text-lg font-bold text-emerald-300">{formatarPercentualBR(percentualReserva)}</p>
         </div>
         <div className="mt-4 h-3 overflow-hidden rounded-full bg-slate-800"><div className="h-full bg-gradient-to-r from-emerald-500 to-amber-400" style={{ width: `${percentualReserva}%` }} /></div>
-        <div className="mt-2 flex justify-between text-xs text-slate-400"><span>Saldo considerado: {mostrarSaldo(totalReserva)}</span><span>Faltam {mostrarSaldo(Math.max(0, META_RESERVA_PESSOAL - totalReserva))}</span></div>
+        <div className="mt-2 flex justify-between text-xs text-slate-400"><span>Saldo considerado: {mostrarSaldo(totalReserva)}</span><span>Faltam {mostrarSaldo(fromCentavos(reserva.faltamCentavos))}</span></div>
         <div className="mt-3 grid gap-2 text-xs sm:grid-cols-2">
-          <p className="rounded-lg bg-slate-950/70 p-2 text-slate-300">Nubank Márcio: faltam <strong className="text-amber-300">{mostrarSaldo(Math.max(0, META_NUBANK - saldos.nubankMarcio))}</strong>.</p>
-          <p className="rounded-lg bg-slate-950/70 p-2 text-slate-300">Nubank Joélia: faltam <strong className="text-amber-300">{mostrarSaldo(Math.max(0, META_NUBANK - saldos.nubankJoelia))}</strong>.</p>
+          <p className="rounded-lg bg-slate-950/70 p-2 text-slate-300">Nubank Márcio: faltam <strong className="text-amber-300">{mostrarSaldo(fromCentavos(reserva.nubankMarcio.faltamCentavos))}</strong>.</p>
+          <p className="rounded-lg bg-slate-950/70 p-2 text-slate-300">Nubank Joélia: faltam <strong className="text-amber-300">{mostrarSaldo(fromCentavos(reserva.nubankJoelia.faltamCentavos))}</strong>.</p>
         </div>
       </section>
 

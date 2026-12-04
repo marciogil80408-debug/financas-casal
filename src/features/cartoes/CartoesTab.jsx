@@ -13,7 +13,6 @@ import {
   fromCentavos,
   itensDaFatura,
   itensJMPendentes,
-  limiteBloqueadoCentavos,
   parcelaCorrenteDaCompra,
   podeConfirmarPagamento,
   resumoDaFatura,
@@ -22,6 +21,9 @@ import {
 import { formatarDiaMes, mesDe, somarMeses } from '../../utils/datas';
 import { FLAGS } from '../../config/flags';
 import useConfirm from '../../shared/hooks/useConfirm';
+import { gastosPorCategoriaFaturaAberta } from '../painel/calculos/categorias';
+import { usoDeLimiteDoCartao } from '../painel/calculos/limites';
+import { projecaoFaturasAbertas } from '../painel/calculos/parcelas';
 import AlertasVencimento from './AlertasVencimento';
 import StatusFaturaChip from './StatusFaturaChip';
 
@@ -130,17 +132,11 @@ export default function CartoesTab({
     const competencia = competenciaDo(cartao);
     const resumoFatura = resumoFaturaDo(cartao, competencia);
     const aberta = competenciaAbertaDoCartao(cartao, hojeISO);
-    // Saldo antigo só existe enquanto o cartão não foi migrado para o ciclo real.
-    const legacy = cartao.legadoMigrado ? 0 : Math.max(
-      0,
-      (Number(cartao.gasto) || 0) - (Number(cartao.gastoComprasNovasMes) || 0)
-    );
+    // Uso de limite extraído para painel/calculos/limites.js (mesma conta; saldo antigo só enquanto não migrado).
+    const uso = usoDeLimiteDoCartao({ cartao, compras, faturas, hojeISO });
+    const legacy = fromCentavos(uso.legadoCentavos);
     const fatura = fromCentavos(resumoFatura.totalCentavos);
-    const limiteBloqueado = legacy + fromCentavos(limiteBloqueadoCentavos({ cartao, compras, faturas, hojeISO }));
-    const limiteTotal = Number(cartao.limiteTotal ?? cartao.meta) || 0;
-    const percentualUso = limiteTotal > 0
-      ? (limiteBloqueado / limiteTotal) * 100
-      : limiteBloqueado > 0 ? 100 : 0;
+    const limiteBloqueado = fromCentavos(uso.bloqueadoCentavos);
     const reembolsoJM = fromCentavos(somarCentavos(itensJMPendentes(compras, cartao.id, competencia)));
     const registros = compras.filter((compra) => compra.cartaoId === cartao.id);
     const comprasPicPay = cartao.modelo === 'PicPay'
@@ -176,8 +172,8 @@ export default function CartoesTab({
       legacy,
       fatura,
       limiteBloqueado,
-      limiteDisponivel: Math.max(0, limiteTotal - limiteBloqueado),
-      percentualUso,
+      limiteDisponivel: fromCentavos(uso.disponivelCentavos),
+      percentualUso: uso.percentual,
       reembolsoJM,
       comprasPicPay,
       projeccao,
@@ -282,34 +278,12 @@ export default function CartoesTab({
   };
 
   // Gastos por categoria: itens da fatura aberta (ciclo atual) de cada cartão + lançamentos antigos do mês.
-  const itensAbertos = cartoesAtivos.flatMap((cartao) => itensDaFatura(compras, cartao.id, competenciaAbertaDoCartao(cartao, hojeISO)));
-  const gastosPorCategoria = categorias.map((categoria) => {
-    const comprasMes = fromCentavos(somarCentavos(itensAbertos.filter((item) => item.compra.categoria === categoria)));
-    const idsNovos = new Set(compras.map((compra) => compra.id));
-    const movimentos = movimentosLegados
-      .filter((movimento) => (
-        movimento.categoria === categoria &&
-        movimento.dataISO?.startsWith(`${mesCalendario}-`) &&
-        !idsNovos.has(movimento.id)
-      ))
-      .reduce((total, movimento) => total + (Number(movimento.valor) || 0), 0);
-    return { categoria, total: comprasMes + movimentos };
-  });
+  // Extraído para painel/calculos/categorias.js (mesmo resultado).
+  const gastosPorCategoria = gastosPorCategoriaFaturaAberta({ dados, categorias, hojeISO });
 
   // Projeção geral: soma, por mês de vencimento, das 3 próximas faturas de cada cartão ativo.
-  const mesesBase = cartoesAtivos.map((cartao) => mesDoVencimento(cartao, competenciaAbertaDoCartao(cartao, hojeISO))).sort();
-  const primeiroMesProjecao = mesesBase[0] || mesCalendario;
-  const projecaoGeral = [0, 1, 2].map((offset) => {
-    const mesVenc = somarMeses(primeiroMesProjecao, offset);
-    const valor = cartoesAtivos.reduce((total, cartao) => {
-      const aberta = competenciaAbertaDoCartao(cartao, hojeISO);
-      return total + [0, 1, 2, 3]
-        .map((delta) => somarMeses(aberta, delta))
-        .filter((comp) => mesDoVencimento(cartao, comp) === mesVenc)
-        .reduce((soma, comp) => soma + somarCentavos(itensDaFatura(compras, cartao.id, comp)), 0);
-    }, 0);
-    return { chave: mesVenc, rotulo: rotuloMesCurto(mesVenc), valor: fromCentavos(valor) };
-  });
+  // Extraída para painel/calculos/parcelas.js (mesmo resultado).
+  const projecaoGeral = projecaoFaturasAbertas({ dados, hojeISO, meses: 3, rotuloMes: rotuloMesCurto });
 
   const renderCartao = (cartao, indice) => {
     const resumo = resumoCartao(cartao);
