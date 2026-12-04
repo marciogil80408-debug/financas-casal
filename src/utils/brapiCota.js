@@ -33,9 +33,17 @@ export const registrarUsoBrapi = (mesISO, quantidade = 1, storage = armazenament
 /** Busca automática desligada a partir de 900 requisições no mês (a manual continua). */
 export const automaticaBloqueadaPorCota = (uso) => uso >= LIMITE_BUSCA_AUTOMATICA;
 
-/** Automática: no máximo 1x por dia e só abaixo do limite de 900. */
-export const podeBuscarAutomaticamente = (hojeISO, storage = armazenamentoPadrao()) => {
-  if (automaticaBloqueadaPorCota(lerUsoBrapi(String(hojeISO).slice(0, 7), storage))) return false;
+/** Uso total do mês: este aparelho (navegador) + job do radar (radar/{mes}.brapiUso.requisicoes). */
+export const usoTotalBrapi = (navegador, job = 0) => (
+  Math.max(0, Math.trunc(Number(navegador) || 0)) + Math.max(0, Math.trunc(Number(job) || 0))
+);
+
+/**
+ * Automática: no máximo 1x por dia e só abaixo do limite de 900 no TOTAL do mês
+ * (este aparelho + job; `usoJob` vem do radar do mês, 0 quando não existe).
+ */
+export const podeBuscarAutomaticamente = (hojeISO, storage = armazenamentoPadrao(), usoJob = 0) => {
+  if (automaticaBloqueadaPorCota(usoTotalBrapi(lerUsoBrapi(String(hojeISO).slice(0, 7), storage), usoJob))) return false;
   try {
     return storage?.getItem(CHAVE_ULTIMA_BUSCA_AUTO) !== hojeISO;
   } catch {
@@ -52,3 +60,9 @@ export const marcarBuscaAutomatica = (hojeISO, storage = armazenamentoPadrao()) 
 };
 
 export const formatarUsoBrapi = (uso) => `${new Intl.NumberFormat('pt-BR').format(uso)} / ${new Intl.NumberFormat('pt-BR').format(LIMITE_MENSAL_BRAPI)}`;
+
+/** 'navegador 12 + job 34 = 46 / 1.000' */
+export const formatarUsoBrapiDetalhado = (navegador, job = 0) => {
+  const numero = (valor) => new Intl.NumberFormat('pt-BR').format(Math.max(0, Math.trunc(Number(valor) || 0)));
+  return `navegador ${numero(navegador)} + job ${numero(job)} = ${formatarUsoBrapi(usoTotalBrapi(navegador, job))}`;
+};

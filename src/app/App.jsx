@@ -31,6 +31,7 @@ import useBackup from '../features/backup/useBackup';
 import ModalBackup from '../features/backup/ModalBackup';
 import InputRestaurarBackup from '../features/backup/InputRestaurarBackup';
 import { simulacaoPedidaNaUrl } from '../data/v3/flagsV3';
+import { usoJobBrapiDoMes } from '../data/radarMensal';
 const ComoEstouTab = lazy(() => import('../features/painel/ComoEstouTab'));
 const CartoesTab = lazy(() => import('../features/cartoes/CartoesTab'));
 const DoceriaTab = lazy(() => import('../features/doceria/DoceriaTab'));
@@ -70,7 +71,9 @@ export default function App() {
     if (Number.isFinite(aportePadrao) && aportePadrao >= 0) setAporteSimulador(aportePadrao);
   }
 
-  const brapi = useBrapi({ ativos, setAtivos, hoje, hidratado });
+  // Requisições do job do Radar no mês (radar/{mes}.brapiUso): somam ao contador deste aparelho.
+  const usoJobBrapi = usoJobBrapiDoMes(dados, hoje.slice(0, 7));
+  const brapi = useBrapi({ ativos, setAtivos, hoje, hidratado, usoJob: usoJobBrapi });
   const carteira = useCarteira({
     dados, ativos, aporteDoDia, filtroRadar: brapi.filtroRadar, aporteSimulador, prazoSimulador, tipoMeta, valorMeta,
   });
@@ -378,6 +381,7 @@ export default function App() {
           hoje={hoje}
           tokenInput={brapi.tokenInput}
           setTokenInput={brapi.setTokenInput}
+          usoJob={usoJobBrapi}
         />
       )}
 

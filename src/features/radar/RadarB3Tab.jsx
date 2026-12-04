@@ -3,6 +3,7 @@ import { Edit3, ExternalLink, KeyRound, Plus, RefreshCw, Sparkles } from 'lucide
 import { arredondarBRL, formatBRL, formatarPercentualBR } from '../../utils/simulacao';
 import { formatarInputBRL, mascaraMoedaDigitacao, parseInputBRL } from '../../utils/bancos';
 import RadarDoMes from './RadarDoMes';
+import { etiquetaPrecoFechamento } from './motor/precos';
 
 const FILTROS = [
   { id: 'todos', label: 'Todos os Ativos' },
@@ -185,7 +186,7 @@ export default function RadarB3Tab({ data = {}, actions = {} }) {
               className="w-36 rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-right text-xs text-white"
             />
             <button type="button" onClick={() => setOrcamentoDigitado(null)} className="cursor-pointer rounded-lg border border-amber-400 px-3 py-2 text-xs font-bold text-amber-200">Usar Aporte do Dia</button>
-            <button type="button" onClick={() => actions.onExecutarCompras?.(plano.lista)} disabled={!plano.lista.some((i) => i.cotasComprar > 0)} className="cursor-pointer rounded-lg bg-amber-400 px-3 py-2 text-xs font-bold text-slate-950 disabled:opacity-40">Executar Compras</button>
+            <button type="button" onClick={() => actions.onExecutarCompras?.(plano.lista)} disabled={!plano.lista.some((i) => i.cotasComprar > 0)} className="cursor-pointer rounded-lg bg-amber-400 px-3 py-2 text-xs font-bold text-slate-950 disabled:opacity-40">Registrar compras</button>
           </div>
         </div>
         <div className="mt-3 flex flex-wrap gap-2">
@@ -228,6 +229,7 @@ export default function RadarB3Tab({ data = {}, actions = {} }) {
                     <b className="text-lg text-white">{a.ticker}</b>
                     <span className="ml-2 rounded bg-slate-800 px-2 py-0.5 text-[11px] text-slate-300">{a.setor}</span>
                     <p className="text-2xl font-bold text-white">{mostrar(a.preco)}</p>
+                    {etiquetaPrecoFechamento(a) && <p className="text-[11px] text-slate-400">{etiquetaPrecoFechamento(a)}</p>}
                   </div>
                   <span className="text-xs font-bold text-amber-300">{a.score}/100</span>
                 </div>
@@ -259,7 +261,7 @@ export default function RadarB3Tab({ data = {}, actions = {} }) {
                   onClick={() => !bloq && alternar(a.ticker)}
                   className={`rounded-lg py-2 text-xs font-bold ${bloq ? 'cursor-not-allowed bg-slate-800 text-slate-500' : 'cursor-pointer bg-amber-400 text-slate-950'}`}
                 >
-                  {bloq ? 'Bloqueado' : selecionados.has(a.ticker) ? '✓ Selecionado' : 'Comprar'}
+                  {bloq ? 'Bloqueado' : selecionados.has(a.ticker) ? '✓ Na lista' : 'Pôr na lista'}
                 </button>
                 <button type="button" onClick={() => setEditando({ ...a })} className="cursor-pointer rounded-lg bg-slate-800 py-2 text-white"><Edit3 className="mx-auto h-4 w-4" /></button>
                 <a href={a.linkInvestidor10} target="_blank" rel="noopener noreferrer" className="rounded-lg bg-slate-800 py-2 text-center text-white"><ExternalLink className="mx-auto h-4 w-4" /></a>

@@ -7,9 +7,14 @@ import {
   marcarBuscaAutomatica,
   podeBuscarAutomaticamente,
   registrarUsoBrapi,
+  usoTotalBrapi,
 } from '../../utils/brapiCota';
+import { aplicarCotacoesNavegador, todosAtualizadosHojePeloJob } from './motor/precos';
 
-export default function useBrapi({ ativos, setAtivos, hoje, hidratado }) {
+// v3 (Fase 4): o cache passou a guardar só as consultas que deram certo (carimbadas como 'navegador').
+const prefixoCache = 'brapi_cotacoes_map_v3_';
+
+export default function useBrapi({ ativos, setAtivos, hoje, hidratado, usoJob = 0 }) {
   // Radar B3 & API Brapi
   const [brapiToken, setBrapiToken] = useState(() => localStorage.getItem('brapi_token_v1') || '');
   const atualizarCotacoesB3Ref = useRef(null);
@@ -31,13 +36,13 @@ export default function useBrapi({ ativos, setAtivos, hoje, hidratado }) {
       return;
     }
     if (brapiRequestInFlightRef.current) return;
-    const cacheKey = `brapi_cotacoes_map_v2_${tokenUsar}`;
+    // Fase 4: o job já gravou o fechamento de hoje em todos os ativos da B3 -> a automática não roda hoje.
+    if (automatica && todosAtualizadosHojePeloJob(ativos, hoje)) return;
+    const cacheKey = `${prefixoCache}${tokenUsar}`;
     try {
       const cache = JSON.parse(localStorage.getItem(cacheKey) || 'null');
       if (!forcar && cache && cache.precos && Number.isFinite(Number(cache.timestamp)) && Date.now() - Number(cache.timestamp) < 30 * 60 * 1000) {
-        setAtivos((atuais) => atuais.map((ativo) => cache.precos[ativo.ticker]
-          ? { ...ativo, preco: Number(cache.precos[ativo.ticker].preco) || ativo.preco, variacao: Number(cache.precos[ativo.ticker].variacao) || 0 }
-          : ativo));
+        setAtivos((atuais) => aplicarCotacoesNavegador(atuais, cache.precos, new Date(Number(cache.timestamp)).toISOString()));
         setUltimaSync(cache.horario || new Date(Number(cache.timestamp)).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' }));
         setErroB3('');
         return;
@@ -47,9 +52,10 @@ export default function useBrapi({ ativos, setAtivos, hoje, hidratado }) {
     }
     const mesUso = hoje.slice(0, 7);
     if (automatica) {
-      if (!podeBuscarAutomaticamente(hoje)) {
-        if (automaticaBloqueadaPorCota(lerUsoBrapi(mesUso))) {
-          setErroB3(`Uso da Brapi este mês: ${formatarUsoBrapi(lerUsoBrapi(mesUso))}. A busca automática foi desligada para não estourar a cota — use o botão de atualizar.`);
+      if (!podeBuscarAutomaticamente(hoje, undefined, usoJob)) {
+        const total = usoTotalBrapi(lerUsoBrapi(mesUso), usoJob);
+        if (automaticaBloqueadaPorCota(total)) {
+          setErroB3(`Uso da Brapi este mês: ${formatarUsoBrapi(total)}. A busca automática foi desligada para não estourar a cota — use o botão de atualizar.`);
         }
         return;
       }
@@ -60,8 +66,10 @@ export default function useBrapi({ ativos, setAtivos, hoje, hidratado }) {
     setErroB3('');
     try {
       const precos = {};
+      let consultados = 0;
       for (const ativo of ativos) {
-        if (Object.keys(precos).length > 0) await new Promise((resolve) => window.setTimeout(resolve, 350));
+        if (consultados > 0) await new Promise((resolve) => window.setTimeout(resolve, 350));
+        consultados += 1;
         const atualizado = await (async () => {
           try {
             registrarUsoBrapi(mesUso);
@@ -81,10 +89,12 @@ export default function useBrapi({ ativos, setAtivos, hoje, hidratado }) {
             return ativo;
           }
         })();
-        precos[ativo.ticker] = { preco: atualizado.preco, variacao: atualizado.variacao };
+        // Só a consulta que deu certo entra (e ganha precoAtualizadoEm + fontePreco 'navegador').
+        if (atualizado !== ativo) precos[ativo.ticker] = { preco: atualizado.preco, variacao: atualizado.variacao };
       }
       const horario = new Date().toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
-      setAtivos((atuais) => atuais.map((ativo) => precos[ativo.ticker] ? { ...ativo, ...precos[ativo.ticker] } : ativo));
+      const agoraISO = new Date().toISOString();
+      setAtivos((atuais) => aplicarCotacoesNavegador(atuais, precos, agoraISO));
       setUltimaSync(horario);
       try {
         localStorage.setItem(cacheKey, JSON.stringify({ precos, timestamp: Date.now(), horario }));

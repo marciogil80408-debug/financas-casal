@@ -63,7 +63,9 @@ describe('App (casca modular)', () => {
     expect(html).toContain('Radar B3');
     expect(html).toContain('Nuvem OK');
     expect(html).toContain('R$ •••••');
-    expect(html).toContain('Top Compra Hoje');
+    // Fase 4 (Etapa C): rótulo neutro no lugar de "Top Compra Hoje".
+    expect(html).toContain('Destaque pela sua regra');
+    expect(html).not.toContain('Top Compra Hoje');
   });
 
   it('sem login: tela de entrada com Google', () => {

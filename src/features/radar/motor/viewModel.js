@@ -5,22 +5,18 @@ import { formatBRL } from '../../../utils/simulacao';
 import { lerRadarConfig, radarDoMes } from '../../../data/radarMensal';
 import { ROTULOS, avaliarAtivo } from './avaliacao';
 import { alocacaoVsMeta, checklistDaEstrategia, formatarMargem, formatarPP, formatarPercentual, prioridadeDoMes } from './estrategia';
+import { formatarDiaMes, formatarDiaMesHora, formatarMesExtenso } from './datas';
+import { etiquetaPrecoFechamento } from './precos';
 
+export { formatarDiaMes, formatarDiaMesHora, formatarMesExtenso };
 export const RODAPE_RADAR = 'Ferramenta de organização baseada nas suas próprias regras. Não é recomendação de investimento.';
 export const OCULTO = 'R$ •••••';
 
-const FUSO = 'America/Sao_Paulo';
-const dataValida = (iso) => Number.isFinite(Date.parse(String(iso || '')));
-export const formatarDiaMes = (iso) => (dataValida(iso)
-  ? new Intl.DateTimeFormat('pt-BR', { timeZone: FUSO, day: '2-digit', month: '2-digit' }).format(new Date(iso))
-  : '');
-export const formatarDiaMesHora = (iso) => (dataValida(iso)
-  ? new Intl.DateTimeFormat('pt-BR', { timeZone: FUSO, day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }).format(new Date(iso)).replace(',', '')
-  : '');
-export const formatarMesExtenso = (mes) => {
-  if (!/^\d{4}-\d{2}$/.test(String(mes || ''))) return '';
-  return new Intl.DateTimeFormat('pt-BR', { timeZone: 'UTC', month: 'long', year: 'numeric' }).format(new Date(`${mes}-15T12:00:00Z`));
-};
+const REGEX_VIDEO_ID = /^[\w-]{6,20}$/;
+/** Link externo só para o YouTube (montado a partir do videoId validado; nunca a url crua do documento). */
+export const linkSeguroDoVideo = (video) => (
+  REGEX_VIDEO_ID.test(String(video?.videoId || '')) ? `https://www.youtube.com/watch?v=${video.videoId}` : ''
+);
 
 const textoStatus = (codigo, doc, config) => {
   if (codigo === 'confirmado') {
@@ -75,6 +71,7 @@ export const montarViewModelRadar = (dados, { ativos = [], classesAlocacao = [],
       rotuloCor: rotulo.cor,
       rotuloIcone: rotulo.icone,
       motivo: item.motivo,
+      etiquetaPreco: item.origemPreco === 'carteira' ? etiquetaPrecoFechamento(item.ativo) : '',
       valorPosicao: cotas > 0 && item.preco !== null ? mostrarValor(cotas * item.preco) : '—',
       podeDefinirTeto: item.rotulo === 'sem_teto',
     };
@@ -102,6 +99,13 @@ export const montarViewModelRadar = (dados, { ativos = [], classesAlocacao = [],
     tickersConfirmados: confirmados,
     tickersIniciais,
     avisos: Array.isArray(doc?.avisos) ? doc.avisos.map(String) : [],
+    videos: (Array.isArray(doc?.videos) ? doc.videos : []).map((video) => ({
+      videoId: String(video?.videoId || ''),
+      titulo: String(video?.titulo || 'Vídeo do mês'),
+      url: linkSeguroDoVideo(video),
+      data: formatarDiaMes(video?.publicadoEm),
+      tickers: Array.isArray(video?.tickersDetectados) ? video.tickersDetectados.map(String) : [],
+    })),
     linhas,
     resumoChecklist: tickersDoMes.length
       ? `Já tenho ${checklist.jaTenho.length} · falta ter ${checklist.faltaTer.length}`

@@ -1,7 +1,7 @@
 // Card "Radar do mês" (Fase 4): checklist da estratégia + avaliação pela regra do casal (teto e meta do nível).
 // Toda a lógica e os textos vêm do view-model puro (motor/viewModel.js). Sem gráfico: HTML/Tailwind.
 import { useMemo, useState } from 'react';
-import { AlertTriangle, BellRing, CalendarClock, CheckCircle2, CircleSlash, Plus, ShoppingCart, Sliders, Target } from 'lucide-react';
+import { AlertTriangle, BellRing, CalendarClock, CheckCircle2, CircleSlash, ExternalLink, PlayCircle, Plus, ShoppingCart, Sliders, Target } from 'lucide-react';
 import { montarViewModelRadar } from './motor/viewModel';
 import { normalizarTickerDigitado } from './motor/tickers';
 
@@ -128,6 +128,24 @@ export default function RadarDoMes({
         </ul>
       )}
 
+      {vm.videos.length > 0 && (
+        <div className="mt-4">
+          <p className="text-xs font-semibold text-slate-300">Vídeos detectados</p>
+          <ul className="mt-2 space-y-2">
+            {vm.videos.map((video) => (
+              <li key={video.videoId || video.titulo} className="flex flex-wrap items-center gap-x-2 gap-y-1 rounded-xl border border-slate-800 bg-slate-950/60 px-3 py-2 text-xs text-slate-300">
+                <PlayCircle className="h-4 w-4 shrink-0 text-emerald-300" aria-hidden="true" />
+                {video.url
+                  ? <a href={video.url} target="_blank" rel="noopener noreferrer" className="inline-flex min-h-11 items-center gap-1 font-semibold text-emerald-200 underline-offset-2 hover:underline">{video.titulo}<ExternalLink className="h-3.5 w-3.5" aria-hidden="true" /><span className="sr-only"> (abre o YouTube em nova aba)</span></a>
+                  : <span className="font-semibold text-white">{video.titulo}</span>}
+                {video.data && <span className="text-slate-400">· {video.data}</span>}
+                {video.tickers.length > 0 && <span className="text-slate-400">· {video.tickers.join(', ')}</span>}
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+
       <div className="mt-4">
         <p className="text-xs font-semibold text-slate-300">Ativos do mês</p>
         {listados.length > 0 ? (
@@ -176,7 +194,10 @@ export default function RadarDoMes({
                     <td className="px-3 py-2 text-slate-400">{linha.posicao}</td>
                     <th scope="row" className="px-3 py-2 font-bold text-white">{linha.ticker}</th>
                     <td className="px-3 py-2">{linha.jaTenhoTexto}</td>
-                    <td className="px-3 py-2">{linha.preco}</td>
+                    <td className="px-3 py-2">
+                      {linha.preco}
+                      {linha.etiquetaPreco && <span className="block text-[10px] text-slate-400">{linha.etiquetaPreco}</span>}
+                    </td>
                     <td className="px-3 py-2">{linha.teto}</td>
                     <td className="px-3 py-2">{linha.margem}</td>
                     <td className="px-3 py-2 font-semibold" style={{ color: linha.rotuloCor }}>

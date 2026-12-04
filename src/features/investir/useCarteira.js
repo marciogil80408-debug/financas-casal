@@ -9,6 +9,8 @@ import {
   obterMetasAlocacaoNivel,
 } from '../../utils/simulacao';
 import { INITIAL_DATA } from '../../data/normalizarDados';
+import { lerRadarConfig } from '../../data/radarMensal';
+import { ROTULOS, avaliarAtivo } from '../radar/motor/avaliacao';
 import {
   CLASSES_INVESTIMENTO,
   CORES_CLASSES_INVESTIMENTO,
@@ -31,6 +33,7 @@ export default function useCarteira({ dados, ativos, aporteDoDia, filtroRadar, a
     (Array.isArray(dados.criptos) ? dados.criptos : []).reduce((total, cripto) => total + (Number(cripto.quantidade) || 0) * (Number(cripto.precoAtual) || 0), 0)
   );
   const metasNivelOficial = obterMetasAlocacaoNivel(calcularNivelRiquezaBase(patrimonioPessoalParaMetas).nivel);
+  const margemAbaixoDoTeto = lerRadarConfig(dados).margemAbaixoDoTeto;
   const ativosAnalisados = useMemo(() => {
     return ativos
       .map((a) => {
@@ -49,12 +52,10 @@ export default function useCarteira({ dados, ativos, aporteDoDia, filtroRadar, a
         if (abaixoDoPM) score += 10;
         score = Math.max(10, Math.min(99, Math.round(score)));
 
-        let veredito = { label: 'PREÇO JUSTO', cor: 'bg-amber-500/15 text-amber-400 border-amber-500/30' };
-        if (score >= 78) {
-          veredito = { label: 'COMPRA FORTE', cor: 'bg-emerald-500/15 text-emerald-400 border-emerald-500/40' };
-        } else if (score < 50) {
-          veredito = { label: 'AGUARDAR (CARO)', cor: 'bg-rose-500/15 text-rose-400 border-rose-500/30' };
-        }
+        // Fase 4 (Resolução CVM 20): o selo descreve o preço contra o teto do próprio casal, com a mesma
+        // regra do "Radar do mês" (margem de radarConfig). O score e a ordenação continuam como antes.
+        const { rotulo } = avaliarAtivo({ ativo: a, margemAbaixoDoTeto });
+        const veredito = { label: ROTULOS[rotulo].texto, cor: ROTULOS[rotulo].cor, rotulo };
 
         const percentualClasse = Number(metasNivelOficial?.[a.tipo]) || 0;
         const valorAporteCategoria = Math.max(0, Number(aporteDoDia ?? dados.aporteMensalBase) || 0) * percentualClasse / 100;
@@ -81,7 +82,7 @@ export default function useCarteira({ dados, ativos, aporteDoDia, filtroRadar, a
         };
       })
       .sort((x, y) => y.score - x.score);
-  }, [ativos, dados.aporteMensalBase, aporteDoDia, metasNivelOficial]);
+  }, [ativos, dados.aporteMensalBase, aporteDoDia, metasNivelOficial, margemAbaixoDoTeto]);
 
   const ativosFiltrados = ativosAnalisados.filter((a) =>
     filtroRadar === 'todos' ? true : a.tipo === filtroRadar

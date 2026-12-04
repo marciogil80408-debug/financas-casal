@@ -45,7 +45,7 @@ export default function TopoDesktop({
           onClick={() => setAba('radar')}
           className="order-1 px-4 py-2 rounded-xl bg-amber-500/15 hover:bg-amber-500/25 border border-amber-500/30 text-amber-300 text-xs font-semibold flex items-center gap-2 transition cursor-pointer"
         >
-          <Sparkles className="w-4 h-4" /> Top Compra Hoje: {ativosAnalisados[0]?.ticker}
+          <Sparkles className="w-4 h-4" /> Destaque pela sua regra: {ativosAnalisados[0]?.ticker}
         </button>
         <button
           onClick={abrirModalAporteGeral}

@@ -1,4 +1,4 @@
-# Job do Radar mensal e das cotações (Fase 4, Etapa B)
+# Job do Radar mensal e das cotações (Fase 4, Etapas B e C)
 
 Código em `scripts/radar/` (isolado do app: o app nunca importa nada daqui e o `vite build` não inclui esta pasta).
 Workflow em `.github/workflows/radar.yml`. Grava com o Admin SDK (`firebase-admin`), que não passa pelas regras do Firestore — **nenhuma regra muda**.
@@ -50,6 +50,16 @@ node scripts/radar/radar.mjs --tarefa=radar --dry-run
 node scripts/radar/radar.mjs --tarefa=cotacoes --dry-run
 ```
 Testes: `npm test` na raiz (projeto `job` do Vitest roda `scripts/**/*.test.mjs`, só partes puras, sem `firebase-admin`).
+
+## Integração no app (Etapa C, código pronto; ativação C1 bloqueada)
+
+- **Busca automática do navegador pulada** quando todos os ativos da B3 têm `fontePreco: 'job'` e `precoAtualizadoEm` com data de hoje em São Paulo. O botão manual continua funcionando.
+- **Carimbo do navegador:** cada cotação obtida pelo navegador grava `preco`, `variacao`, `precoAtualizadoEm` e `fontePreco: 'navegador'` (só nos ativos consultados com sucesso). Cache local com chave nova `brapi_cotacoes_map_v3_`.
+- **Uso da Brapi somado:** o modal do token mostra `Uso este mês: navegador N + job M = T / 1.000`; M vem de `radar/{mes}.brapiUso.requisicoes`. A busca automática desliga a partir de 900 no total.
+- **Etiqueta** `preço de fechamento · dd/mm` (fuso de São Paulo) nos preços gravados pelo job, no card e na lista da aba Radar.
+- **Card "Radar do mês"**: lista de vídeos com link montado só a partir do `videoId` validado (`https://www.youtube.com/watch?v=…`, `target=_blank`, `rel="noopener noreferrer"`), a url gravada no documento nunca é usada. Mostra data, tickers pré-marcados, última verificação, avisos e o status `sem_video` ("Sem vídeo até o dia 7").
+- **Linguagem neutra na aba Radar:** vereditos antigos (COMPRA FORTE / PREÇO JUSTO / AGUARDAR (CARO)) trocados pelos rótulos do motor (Abaixo / Perto / Acima do seu teto, Defina seu preço-teto); botões "Pôr na lista" e "Registrar compras"; topo "Destaque pela sua regra". Pontuação e ordenação inalteradas.
+- **Pendente fora do escopo:** a aba Investir ainda tem textos como "Recomendados" e "Comprar" (anteriores à Fase 4).
 
 ## Roteiro de ativação (Etapa C — cada [BLOQUEADO] depende do Márcio)
 

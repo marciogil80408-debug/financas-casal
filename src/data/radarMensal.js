@@ -75,6 +75,12 @@ export const radarDoMes = (dados, mes) => (
   Array.isArray(dados?.radarMensal) ? dados.radarMensal.find((item) => item?.mes === mes) || null : null
 );
 
+/** Requisições à Brapi feitas pelo job no mês (radar/{mes}.brapiUso.requisicoes; 0 se não houver). */
+export const usoJobBrapiDoMes = (dados, mes) => {
+  const valor = Math.trunc(Number(radarDoMes(dados, mes)?.brapiUso?.requisicoes));
+  return Number.isFinite(valor) && valor > 0 ? valor : 0;
+};
+
 /** Ticker no padrão da B3 aceito pelo radar (ação 3/4/5/6, FII/unit 11). */
 export const REGEX_TICKER = /\b[A-Z]{4}(?:3|4|5|6|11)\b/g;
 export const tickerValido = (ticker) => /^[A-Z]{4}(?:3|4|5|6|11)$/.test(String(ticker || ''));

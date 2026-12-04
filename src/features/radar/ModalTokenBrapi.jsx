@@ -1,8 +1,9 @@
 // MODAL: TOKEN BRAPI.DEV
 import { X } from 'lucide-react';
-import { automaticaBloqueadaPorCota, formatarUsoBrapi, lerUsoBrapi } from '../../utils/brapiCota';
+import { automaticaBloqueadaPorCota, formatarUsoBrapiDetalhado, lerUsoBrapi, usoTotalBrapi } from '../../utils/brapiCota';
 
-export default function ModalTokenBrapi({ salvarTokenBrapi, setModalToken, hoje, tokenInput, setTokenInput }) {
+export default function ModalTokenBrapi({ salvarTokenBrapi, setModalToken, hoje, tokenInput, setTokenInput, usoJob = 0 }) {
+  const usoNavegador = lerUsoBrapi(hoje.slice(0, 7));
   return (
     <div className="fixed inset-0 bg-black/70 flex items-center justify-center z-50 p-4">
       <form onSubmit={salvarTokenBrapi} className="w-full max-w-md bg-slate-900 border border-slate-700 rounded-2xl p-6 space-y-4">
@@ -16,9 +17,9 @@ export default function ModalTokenBrapi({ salvarTokenBrapi, setModalToken, hoje,
           <li>Cole aqui — o app busca o preço real do dia uma vez por dia ao abrir (e quando você tocar em atualizar).</li>
         </ol>
         <div className="rounded-xl border border-slate-700 bg-slate-950/60 p-3 text-xs text-slate-300">
-          <p>Uso este mês (neste aparelho): <strong className="text-white">{formatarUsoBrapi(lerUsoBrapi(hoje.slice(0, 7)))}</strong></p>
-          <p className="mt-1 text-[11px] text-slate-500">Plano grátis: 1.000 requisições/mês, 1 ativo por requisição.</p>
-          {automaticaBloqueadaPorCota(lerUsoBrapi(hoje.slice(0, 7))) && (
+          <p>Uso este mês: <strong className="text-white">{formatarUsoBrapiDetalhado(usoNavegador, usoJob)}</strong></p>
+          <p className="mt-1 text-[11px] text-slate-500">Plano grátis: 1.000 requisições/mês, 1 ativo por requisição. Navegador = este aparelho; job = cotações automáticas do Radar.</p>
+          {automaticaBloqueadaPorCota(usoTotalBrapi(usoNavegador, usoJob)) && (
             <p role="alert" className="mt-2 text-amber-300">Passou de 900 neste mês: a busca automática está desligada. A atualização manual continua funcionando.</p>
           )}
         </div>
